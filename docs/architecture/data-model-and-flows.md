@@ -125,7 +125,7 @@ erDiagram
         uuid id PK
         uuid tenant_id
         text name
-        citext contact_email "lowercased"
+        text contact_email "stored lowercased"
         text contact_phone
         text country
         text city
@@ -194,7 +194,7 @@ erDiagram
         text note "nullable"
         text idempotency_key "nullable, unique per tenant"
         uuid actor_id "from token or X-Actor-Id"
-        citext actor_email
+        text actor_email "stored lowercased"
         timestamptz created_at
     }
 
@@ -223,6 +223,7 @@ erDiagram
     }
 
     par_template_lines {
+        uuid tenant_id "part of both composite FKs"
         uuid template_id PK, FK
         uuid item_id PK, FK
         numeric par_qty "greater than 0"
@@ -232,14 +233,15 @@ erDiagram
         uuid id PK
         uuid tenant_id
         uuid location_id FK
-        text status "OPEN, POSTED, CANCELLED"
-        uuid operation_id FK "nullable, set on post"
+        text status "OPEN, POSTED, CANCELLED, one OPEN per location"
+        uuid operation_id FK "nullable, set on post if anything differed"
         uuid counted_by
         timestamptz created_at "snapshot time"
         timestamptz posted_at
     }
 
     stock_count_lines {
+        uuid tenant_id "part of both composite FKs"
         uuid count_id PK, FK
         uuid item_id PK, FK
         numeric expected_qty "snapshot when opened"
@@ -250,7 +252,7 @@ erDiagram
         uuid id PK
         uuid tenant_id
         uuid actor_id
-        citext actor_email
+        text actor_email "stored lowercased"
         text action "ITEM_CREATED, SUPPLIER_DELETED"
         text entity_type "ITEM, CATEGORY, SUPPLIER, LOCATION, PAR"
         uuid entity_id
@@ -267,6 +269,7 @@ erDiagram
         jsonb payload
         int attempts
         text last_error
+        timestamptz next_attempt_at "retry backoff, worker waits until then"
         timestamptz created_at
         timestamptz delivered_at "null until webhook 2xx"
     }
@@ -276,48 +279,119 @@ Notes:
 - `stock_levels.quantity` is the current balance. `stock_movements` is the history that explains it. The sum of a location's movements always equals its balance.
 - `audit_log` and `outbox_events` have no foreign keys on purpose: they must outlive the rows they describe.
 - Money is `numeric(14,2)` and quantities are `numeric(14,3)`. Mermaid can't show precision, so the ER says `14_2`.
+- **Every foreign key includes `tenant_id`.** Each parent table has `UNIQUE (tenant_id, id)` and children reference `(tenant_id, x_id)`, so Postgres rejects a row that points to another tenant's data. The line tables carry `tenant_id` for this reason.
+- **Deletes:** `RESTRICT` everywhere (rows are soft-deleted), except line tables, which `CASCADE` from their header (`par_template_lines`, `stock_count_lines`).
+- **The ledger is append-only.** A trigger rejects `UPDATE` and `DELETE` on `stock_operations` and `stock_movements`; mistakes are fixed with a new operation.
+- **Checks in the database:** `stock_levels.quantity >= 0`, movement `quantity > 0`, which of from/to each movement type needs, `reason` on ADJUSTMENT, `unit_price` only on SALE, and ASSET items can't be sellable.
+- Emails are plain `text` stored lowercased (not `citext`), because SQLx maps `text` to `String` directly.
 
 ---
 
 ## 4. Inside the API
 
-Every request goes through the same layers. Example: `POST /v1/operations`.
+One Rust crate (`lymon-inventory-api`) built on Axum + SQLx, organized **by feature**. Every feature folder has the same files, and each file has one job:
+
+| File | Holds | Never imports |
+|---|---|---|
+| `model.rs` | Structs, enums and business rules as pure functions | `sqlx`, `axum` |
+| `repo.rs` | SQL (`sqlx::query!`, checked against the schema at compile time) and row ↔ model mapping | `axum` |
+| `service.rs` | Use cases with several steps or one transaction (only in `stock/` and `counts/`) | `axum` |
+| `routes.rs` | Axum handlers and camelCase request/response DTOs | raw SQL |
+
+### 4.1 Modules and the tables they own
+
+```mermaid
+flowchart LR
+    MAIN["main.rs · app.rs · config.rs<br/>pool, migrations, router,<br/>dispatcher task, shutdown"]
+    SHARED["shared/<br/>auth · scope · error · response<br/>pagination · ids · audit"]
+
+    CAT["catalog/<br/>model · repo · routes"]
+    LOC["locations/<br/>model · repo · routes"]
+    STK["stock/<br/>model · repo · service · routes"]
+    CNT["counts/<br/>model · repo · service · routes"]
+    OBX["outbox/<br/>repo · dispatcher"]
+
+    T1[("categories<br/>suppliers<br/>items")]
+    T2[("locations<br/>par_templates<br/>par_template_lines")]
+    T3[("stock_levels<br/>stock_operations<br/>stock_movements")]
+    T4[("stock_counts<br/>stock_count_lines")]
+    T5[("outbox_events")]
+    T6[("audit_log")]
+
+    MAIN --> CAT & LOC & STK & CNT & OBX
+    CAT --> T1
+    LOC --> T2
+    STK --> T3
+    CNT --> T4
+    OBX --> T5
+    SHARED --> T6
+
+    STK -. "reads items" .-> CAT
+    STK -. "reads locations, par" .-> LOC
+    CNT -. "posts COUNT operation" .-> STK
+    STK -. "writes event in same tx" .-> OBX
+```
+
+- **Each table has one owning module**, and only that module's `repo.rs` writes to it.
+- **Other modules call the owner's functions** instead of querying its table. For example, `stock/` asks `catalog/` for the items of an operation.
+- **One exception, inside a transaction:** a function that writes to the owner's tables can receive the open transaction (`&mut PgConnection`). `counts/` uses this when it posts its COUNT operation through `stock::repo`, so both happen in one transaction.
+
+### 4.2 Path of one request: `POST /v1/operations`
 
 ```mermaid
 flowchart LR
     REQ["HTTP request<br/>JSON camelCase"] --> MW["tower-http<br/>request-id, trace, CORS"]
     MW --> EXT
 
-    subgraph PRES["presentation crate"]
-        EXT["Extractors<br/>Principal (JWT or service key)<br/>ValidJson of PostOperationRequest<br/>Idempotency-Key header"]
-        H["Handler<br/>checks INVENTORY_EDIT<br/>builds command"]
-        ENV["Envelope<br/>{message, data}<br/>or AppError to<br/>{statusCode, code, message, details}"]
+    subgraph SH["shared/"]
+        EXT["auth.rs: Principal<br/>(LyHost JWT or service key)"]
+        SC["scope.rs<br/>allowed location subtrees"]
+        ENV["response.rs: {message, data}<br/>error.rs: {statusCode, code,<br/>message, details}"]
     end
 
-    subgraph APP["application crate"]
-        UC["PostOperation use case"]
-        SC["ScopeResolver<br/>allowed location subtrees"]
+    subgraph ST["stock/"]
+        R["routes.rs<br/>post_operation handler<br/>ValidJson of PostOperationRequest<br/>Idempotency-Key header<br/>checks INVENTORY_EDIT"]
+        SV["service.rs<br/>post_operation()"]
+        M["model.rs<br/>Operation::validate()<br/>direction per type,<br/>sellable and kind rules"]
+        RP["repo.rs<br/>post_operation(tx)<br/>conditional UPDATE,<br/>ON CONFLICT upsert,<br/>INSERT movements"]
     end
 
-    subgraph DOM["domain crate"]
-        ENT["StockOperation::new(lines)<br/>line rules per type,<br/>item kind and sellable rules"]
-        PORT["traits:<br/>LedgerRepository<br/>ItemRepository<br/>LocationRepository"]
+    subgraph CT["catalog/ and locations/"]
+        LD["repo.rs<br/>load items and<br/>locations of the lines"]
     end
 
-    subgraph INFRA["infrastructure crate"]
-        REPO["PgLedgerRepository<br/>sqlx, one transaction"]
+    subgraph OB["outbox/"]
+        OE["repo.rs<br/>insert LOW_STOCK_CROSSED"]
     end
 
-    DB[("Postgres")]
+    DB[("Postgres<br/>one transaction")]
 
-    EXT --> H --> UC
-    UC --> SC
-    UC --> ENT
-    UC --> PORT
-    PORT -. "implemented by" .-> REPO
-    REPO --> DB
-    UC --> H --> ENV --> RES["HTTP response"]
+    EXT --> R --> SV
+    SV --> SC
+    SV --> LD
+    SV --> M
+    SV --> RP
+    RP --> DB
+    RP --> OE --> DB
+    SV --> R --> ENV --> RES["HTTP response"]
 ```
+
+**Simple CRUD skips `service.rs`.** `POST /v1/categories` goes `routes.rs` → `model.rs` (`Category::create`) → `repo.rs` (`insert_category`) and back.
+
+### 4.3 Where things are checked
+
+| Check | Where | Example |
+|---|---|---|
+| Token, permission, tenant | `shared/auth.rs` | 401 on a refresh token, 403 without `INVENTORY_EDIT` |
+| Request shape | `routes.rs` DTOs (`serde` + `validator`) | `quantity` missing, bad UUID |
+| Scope | `shared/scope.rs`, called by the service or handler | staff of Hotel Sol posting to a room of another hotel → 404 |
+| Business rules | `model.rs`, pure functions | SALE of a non-sellable item → 400 |
+| Last line of defense | Postgres constraints | composite tenant FKs, `quantity >= 0`, movement direction CHECK, unique SKU |
+| SQL correctness | `cargo build` (`sqlx::query!` against the schema) | misspelled column fails the build |
+
+### 4.4 Error responses
+
+All errors leave through `shared/error.rs` with the same shape.
 
 | Source of the error | HTTP | `code` |
 |---|---|---|

@@ -3,21 +3,5 @@
 version = 4
 
 [[package]]
-name = "inventory-application"
-version = "0.1.0"
-
-[[package]]
-name = "inventory-domain"
-version = "0.1.0"
-
-[[package]]
-name = "inventory-infrastructure"
-version = "0.1.0"
-
-[[package]]
-name = "inventory-presentation"
-version = "0.1.0"
-
-[[package]]
-name = "inventory-server"
+name = "lymon-inventory-api"
 version = "0.1.0"
