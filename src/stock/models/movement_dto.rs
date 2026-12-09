@@ -9,6 +9,7 @@ use super::{
 use crate::shared::ids::{ItemId, LocationId, MovementId, OperationId};
 
 /// `GET /v1/movements`
+/// Paged separately with [`PageParams`](crate::shared::pagination::PageParams).
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListMovementsQuery {
@@ -19,8 +20,6 @@ pub struct ListMovementsQuery {
     pub kind: Option<MovementType>,
     pub from: Option<DateTime<Utc>>,
     pub to: Option<DateTime<Utc>>,
-    pub page: Option<u32>,
-    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]

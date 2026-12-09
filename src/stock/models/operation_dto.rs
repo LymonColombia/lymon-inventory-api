@@ -69,6 +69,7 @@ impl PostOperationRequest {
 }
 
 /// `GET /v1/operations`
+/// Paged separately with [`PageParams`](crate::shared::pagination::PageParams).
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListOperationsQuery {
@@ -78,8 +79,6 @@ pub struct ListOperationsQuery {
     pub reference_id: Option<String>,
     pub from: Option<DateTime<Utc>>,
     pub to: Option<DateTime<Utc>>,
-    pub page: Option<u32>,
-    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]

@@ -43,13 +43,12 @@ impl UpdateCategoryRequest {
 }
 
 /// `GET /v1/categories`
+/// Paged separately with [`PageParams`](crate::shared::pagination::PageParams).
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListCategoriesQuery {
     /// Matches the name.
     pub q: Option<String>,
-    pub page: Option<u32>,
-    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]

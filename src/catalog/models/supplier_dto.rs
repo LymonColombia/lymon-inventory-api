@@ -59,13 +59,12 @@ impl UpdateSupplierRequest {
 }
 
 /// `GET /v1/suppliers`
+/// Paged separately with [`PageParams`](crate::shared::pagination::PageParams).
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListSuppliersQuery {
     /// Matches name or NIT.
     pub q: Option<String>,
-    pub page: Option<u32>,
-    pub limit: Option<u32>,
 }
 
 /// `DELETE /v1/suppliers/{id}?unassignItems=true`

@@ -25,22 +25,20 @@ pub struct SetTargetLine {
 }
 
 /// `GET /v1/locations/{id}/stock`
+/// Paged separately with [`PageParams`](crate::shared::pagination::PageParams).
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocationStockQuery {
     /// Add up the stock of every location below this one.
     pub include_descendants: Option<bool>,
-    pub page: Option<u32>,
-    pub limit: Option<u32>,
 }
 
 /// `GET /v1/alerts/low-stock`
+/// Paged separately with [`PageParams`](crate::shared::pagination::PageParams).
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LowStockQuery {
     pub location_id: Option<LocationId>,
-    pub page: Option<u32>,
-    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]

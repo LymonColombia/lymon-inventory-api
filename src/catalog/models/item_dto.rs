@@ -92,6 +92,7 @@ impl UpdateItemRequest {
 }
 
 /// `GET /v1/items`
+/// Paged separately with [`PageParams`](crate::shared::pagination::PageParams).
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListItemsQuery {
@@ -104,8 +105,6 @@ pub struct ListItemsQuery {
     pub active: Option<bool>,
     /// Only items whose tenant total is at or below `minStock`.
     pub low_stock: Option<bool>,
-    pub page: Option<u32>,
-    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]

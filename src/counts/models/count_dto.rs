@@ -28,13 +28,12 @@ pub struct RecordCountLine {
 }
 
 /// `GET /v1/counts`
+/// Paged separately with [`PageParams`](crate::shared::pagination::PageParams).
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListCountsQuery {
     pub location_id: Option<LocationId>,
     pub status: Option<CountStatus>,
-    pub page: Option<u32>,
-    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]

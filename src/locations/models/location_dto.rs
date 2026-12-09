@@ -122,6 +122,7 @@ impl UpsertLocationByRefRequest {
 }
 
 /// `GET /v1/locations`
+/// Paged separately with [`PageParams`](crate::shared::pagination::PageParams).
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListLocationsQuery {
@@ -129,10 +130,8 @@ pub struct ListLocationsQuery {
     pub kind: Option<LocationKind>,
     /// Matches name or code.
     pub q: Option<String>,
-    /// Return a nested tree instead of a flat page.
+    /// Return the whole nested tree, unpaged, instead of a flat page.
     pub tree: Option<bool>,
-    pub page: Option<u32>,
-    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
