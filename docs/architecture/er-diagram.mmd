@@ -1,0 +1,171 @@
+%% Inventory API: data model (generated from the migrations applied to Postgres)
+%% Every table also has tenant_id (no table: the tenant lives in LyHost).
+%% Child foreign keys are composite (tenant_id, x_id), so a row can't point to another tenant.
+%% Relation ends: ||  exactly one parent,  |o  optional parent,  o{  many children.
+erDiagram
+    categories {
+        uuid id PK
+        uuid tenant_id
+        text name
+        text description
+        timestamptz created_at
+        timestamptz updated_at
+        timestamptz deleted_at
+    }
+    suppliers {
+        uuid id PK
+        uuid tenant_id
+        text name
+        text contact_email
+        text contact_phone
+        text country
+        text city
+        text nit
+        timestamptz created_at
+        timestamptz updated_at
+        timestamptz deleted_at
+    }
+    items {
+        uuid id PK
+        uuid tenant_id
+        text sku
+        text barcode
+        text name
+        text description
+        uuid category_id FK
+        uuid supplier_id FK
+        text kind
+        boolean is_sellable
+        numeric sale_price
+        text unit
+        numeric min_stock
+        text image_key
+        boolean is_active
+        timestamptz created_at
+        timestamptz updated_at
+        timestamptz deleted_at
+    }
+    locations {
+        uuid id PK
+        uuid tenant_id
+        uuid parent_id FK
+        text kind
+        text subtype
+        text name
+        text code
+        text external_source
+        text external_type
+        text external_id
+        uuid restock_from_location_id FK
+        boolean is_active
+        timestamptz created_at
+        timestamptz updated_at
+        timestamptz deleted_at
+    }
+    stock_levels {
+        uuid tenant_id
+        uuid item_id PK, FK
+        uuid location_id PK, FK
+        numeric quantity
+        numeric min_stock
+        numeric target_quantity
+        timestamptz updated_at
+    }
+    stock_operations {
+        uuid id PK
+        uuid tenant_id
+        text type
+        text status
+        text reference_type
+        text reference_id
+        text note
+        text idempotency_key
+        uuid actor_id
+        text actor_email
+        timestamptz created_at
+    }
+    stock_movements {
+        uuid id PK
+        uuid operation_id FK
+        uuid tenant_id
+        uuid item_id FK
+        text type
+        numeric quantity
+        uuid from_location_id FK
+        uuid to_location_id FK
+        numeric unit_cost
+        numeric unit_price
+        text reason
+        timestamptz created_at
+    }
+    stock_templates {
+        uuid id PK
+        uuid tenant_id
+        text name
+        text description
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    stock_template_items {
+        uuid tenant_id
+        uuid template_id PK, FK
+        uuid item_id PK, FK
+        numeric target_quantity
+    }
+    stock_counts {
+        uuid id PK
+        uuid tenant_id
+        uuid location_id FK
+        text status
+        uuid operation_id FK
+        uuid counted_by
+        timestamptz created_at
+        timestamptz posted_at
+    }
+    stock_count_lines {
+        uuid tenant_id
+        uuid count_id PK, FK
+        uuid item_id PK, FK
+        numeric expected_qty
+        numeric counted_qty
+    }
+    audit_log {
+        uuid id PK
+        uuid tenant_id
+        uuid actor_id
+        text actor_email
+        text action
+        text entity_type
+        uuid entity_id
+        jsonb before_value
+        jsonb after_value
+        text ip_address
+        timestamptz created_at
+    }
+    outbox_events {
+        uuid id PK
+        uuid tenant_id
+        text type
+        jsonb payload
+        integer attempts
+        text last_error
+        timestamptz next_attempt_at
+        timestamptz created_at
+        timestamptz delivered_at
+    }
+
+    categories ||--o{ items : "category_id"
+    suppliers |o--o{ items : "supplier_id"
+    items ||--o{ stock_levels : "item_id"
+    items ||--o{ stock_movements : "item_id"
+    items ||--o{ stock_template_items : "item_id"
+    items ||--o{ stock_count_lines : "item_id"
+    locations |o--o{ locations : "parent_id, restock_from_location_id"
+    locations ||--o{ stock_levels : "location_id"
+    locations |o--o{ stock_movements : "from_location_id"
+    locations |o--o{ stock_movements : "to_location_id"
+    locations ||--o{ stock_counts : "location_id"
+    stock_operations ||--o{ stock_movements : "operation_id"
+    stock_operations |o--o{ stock_counts : "operation_id"
+    stock_templates ||--o{ stock_template_items : "template_id"
+    stock_counts ||--o{ stock_count_lines : "count_id"

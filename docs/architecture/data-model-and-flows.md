@@ -73,8 +73,8 @@ flowchart TD
         GL["Glamping La Nube<br/>SPACE / GLAMPING<br/>ref lyhost/vacation_rental/v3"]
     end
 
-    R201 -.- S201[/"stock in Hab 201:<br/>Toalla qty 2, par 2<br/>Agua 600ml qty 1, par 2<br/>Secador qty 1, par 1"/]
-    GL -.- SGL[/"stock in Glamping:<br/>Leña qty 4, par 6<br/>no storeroom: receipts post here"/]
+    R201 -.- S201[/"stock in Hab 201:<br/>Toalla qty 2, target 2<br/>Agua 600ml qty 1, target 2<br/>Secador qty 1, target 1"/]
+    GL -.- SGL[/"stock in Glamping:<br/>Leña qty 4, target 6<br/>no storeroom: receipts post here"/]
 ```
 
 | LyHost entity | Location `kind` / `subtype` | Parent |
@@ -104,8 +104,8 @@ erDiagram
     items ||--o{ stock_movements : "moves"
     locations |o--o{ stock_movements : "from (source)"
     locations |o--o{ stock_movements : "to (destination)"
-    par_templates ||--|{ par_template_lines : "contains"
-    items ||--o{ par_template_lines : "standard qty of"
+    stock_templates ||--|{ stock_template_items : "contains"
+    items ||--o{ stock_template_items : "target qty of"
     locations ||--o{ stock_counts : "is counted"
     stock_counts ||--|{ stock_count_lines : "has lines"
     items ||--o{ stock_count_lines : "counted item"
@@ -180,7 +180,7 @@ erDiagram
         uuid tenant_id
         numeric quantity "current stock here, never below 0"
         numeric min_stock "nullable, alert threshold here"
-        numeric par_level "nullable, standard qty here"
+        numeric target_quantity "nullable, how much should be here"
         timestamptz updated_at
     }
 
@@ -213,7 +213,7 @@ erDiagram
         timestamptz created_at "append-only"
     }
 
-    par_templates {
+    stock_templates {
         uuid id PK
         uuid tenant_id
         text name "e.g. Standard double room"
@@ -222,11 +222,11 @@ erDiagram
         timestamptz updated_at
     }
 
-    par_template_lines {
+    stock_template_items {
         uuid tenant_id "part of both composite FKs"
         uuid template_id PK, FK
         uuid item_id PK, FK
-        numeric par_qty "greater than 0"
+        numeric target_quantity "greater than 0"
     }
 
     stock_counts {
@@ -254,7 +254,7 @@ erDiagram
         uuid actor_id
         text actor_email "stored lowercased"
         text action "ITEM_CREATED, SUPPLIER_DELETED"
-        text entity_type "ITEM, CATEGORY, SUPPLIER, LOCATION, PAR"
+        text entity_type "ITEM, CATEGORY, SUPPLIER, LOCATION, STOCK_TEMPLATE"
         uuid entity_id
         jsonb before_value "changed fields only"
         jsonb after_value
@@ -280,7 +280,7 @@ Notes:
 - `audit_log` and `outbox_events` have no foreign keys on purpose: they must outlive the rows they describe.
 - Money is `numeric(14,2)` and quantities are `numeric(14,3)`. Mermaid can't show precision, so the ER says `14_2`.
 - **Every foreign key includes `tenant_id`.** Each parent table has `UNIQUE (tenant_id, id)` and children reference `(tenant_id, x_id)`, so Postgres rejects a row that points to another tenant's data. The line tables carry `tenant_id` for this reason.
-- **Deletes:** `RESTRICT` everywhere (rows are soft-deleted), except line tables, which `CASCADE` from their header (`par_template_lines`, `stock_count_lines`).
+- **Deletes:** `RESTRICT` everywhere (rows are soft-deleted), except line tables, which `CASCADE` from their header (`stock_template_items`, `stock_count_lines`).
 - **The ledger is append-only.** A trigger rejects `UPDATE` and `DELETE` on `stock_operations` and `stock_movements`; mistakes are fixed with a new operation.
 - **Checks in the database:** `stock_levels.quantity >= 0`, movement `quantity > 0`, which of from/to each movement type needs, `reason` on ADJUSTMENT, `unit_price` only on SALE, ASSET items can't be sellable, and sellable items need a `sale_price`.
 - Emails are plain `text` stored lowercased (not `citext`), because SQLx maps `text` to `String` directly.
@@ -293,15 +293,16 @@ One Rust crate (`lymon-inventory-api`) built on Axum + SQLx, organized **by feat
 
 | Folder | Holds | Never imports |
 |---|---|---|
-| `models/` | Structs, enums and business rules as pure functions | `sqlx`, `axum` |
+| `models/` | Structs, enums and business rules as pure functions. `*_dto.rs` files hold the camelCase request/response shapes (`serde`) and their conversions | `sqlx`, `axum` |
 | `repos/` | SQL (`sqlx::query!`, checked against the schema at compile time) and row ↔ model mapping | `axum` |
 | `services/` | Use cases and transactions; every write goes through here | `axum` |
-| `routes/` | Axum handlers and camelCase request/response DTOs | raw SQL |
+| `routes/` | Axum handlers; they read and return the DTOs from `models/` | raw SQL |
 
 ```
 src/catalog/
 ├── mod.rs
 ├── models/    mod.rs · category.rs · supplier.rs · item.rs
+│              category_dto.rs · supplier_dto.rs · item_dto.rs
 ├── repos/     mod.rs · category.rs · supplier.rs · item.rs
 ├── services/  mod.rs · category.rs · supplier.rs · item.rs
 └── routes/    mod.rs · category.rs · supplier.rs · item.rs
@@ -321,7 +322,7 @@ flowchart LR
     OBX["outbox/<br/>models · repos · services"]
 
     T1[("categories<br/>suppliers<br/>items")]
-    T2[("locations<br/>par_templates<br/>par_template_lines")]
+    T2[("locations<br/>stock_templates<br/>stock_template_items")]
     T3[("stock_levels<br/>stock_operations<br/>stock_movements")]
     T4[("stock_counts<br/>stock_count_lines")]
     T5[("outbox_events")]
@@ -336,7 +337,7 @@ flowchart LR
     SHARED --> T6
 
     STK -. "reads items" .-> CAT
-    STK -. "reads locations, par" .-> LOC
+    STK -. "reads locations, templates" .-> LOC
     CNT -. "posts COUNT operation" .-> STK
     STK -. "writes event in same tx" .-> OBX
 ```
@@ -392,7 +393,7 @@ flowchart LR
 | Check | Where | Example |
 |---|---|---|
 | Token, permission, tenant | `shared/auth.rs` | 401 on a refresh token, 403 without `INVENTORY_EDIT` |
-| Request shape | `routes/` DTOs (`serde` + `validator`) | `quantity` missing, bad UUID |
+| Request shape | `models/*_dto.rs` (`serde`) | `quantity` missing, bad UUID, unknown `kind` |
 | Scope | `shared/scope.rs`, called by the service or handler | staff of Hotel Sol posting to a room of another hotel → 404 |
 | Business rules | `models/`, pure functions | SALE of a non-sellable item → 400 |
 | Last line of defense | Postgres constraints | composite tenant FKs, `quantity >= 0`, movement direction CHECK, unique SKU |
@@ -608,23 +609,23 @@ flowchart LR
     UPS -->|"no: INSERT, new uuid v7"| TBL
 ```
 
-### 5.5 Par levels → `stock_levels`
+### 5.5 Target quantities → `stock_levels`
 
-`PUT /v1/locations/{id}/par-levels` sets them for one location. `POST /v1/par-templates/{id}/apply` copies a template to many.
+`PUT /v1/locations/{id}/targets` sets them for one location. `POST /v1/stock-templates/{id}/apply` copies a template to many.
 
 ```mermaid
 flowchart LR
-    subgraph JSON1["PUT par-levels body"]
+    subgraph JSON1["PUT targets body"]
         j1["lines[].itemId"]
-        j2["lines[].parLevel"]
+        j2["lines[].targetQuantity"]
         j3["lines[].minStock?"]
     end
     subgraph JSON2["POST apply body"]
         k1["locationIds[]"]
     end
-    subgraph TPL["par_template_lines"]
+    subgraph TPL["stock_template_items"]
         t1["item_id"]
-        t2["par_qty"]
+        t2["target_quantity"]
     end
     subgraph PATH["Path"]
         p1["location id"]
@@ -634,7 +635,7 @@ flowchart LR
         c_i["item_id"]
         c_l["location_id"]
         c_q["quantity: untouched,<br/>0 if row is new"]
-        c_p["par_level"]
+        c_p["target_quantity"]
         c_m["min_stock"]
     end
     p1 --> c_l
@@ -647,7 +648,7 @@ flowchart LR
     k1 --> c_l
 ```
 
-Par levels never change `quantity`. Only operations do.
+Target quantities never change `quantity`. Only operations do.
 
 ### 5.6 `POST /v1/operations` → `stock_operations` + `stock_movements` + `stock_levels`
 
@@ -735,7 +736,7 @@ flowchart LR
     RCPT["RECEIPT<br/>purchase arrives"] -->|"IN lines: to only"| A1(("to"))
     ISS["ISSUE<br/>generic exit, discard"] -->|"OUT lines: from only"| A2(("from"))
     TRF["TRANSFER<br/>move between places"] -->|"TRANSFER lines: from and to"| A3(("from")) --> A4(("to"))
-    RST["RESTOCK<br/>fill a room to par<br/>(built by the API)"] -->|"TRANSFER lines"| A5(("storeroom")) --> A6(("room"))
+    RST["RESTOCK<br/>fill a room to its targets<br/>(built by the API)"] -->|"TRANSFER lines"| A5(("storeroom")) --> A6(("room"))
     ADJ["ADJUSTMENT<br/>loss, damage, correction<br/>reason required"] -->|"ADJUSTMENT lines:<br/>to = increase, from = decrease"| A7(("one side"))
     SALE["SALE<br/>guest charged<br/>CONSUMABLE + sellable"] -->|"SALE lines: from only,<br/>unit_price snapshot"| A8(("from"))
     USE["INTERNAL_USE<br/>amenities, cleaning<br/>CONSUMABLE only"] -->|"INTERNAL_USE lines: from only"| A9(("from"))
@@ -790,7 +791,7 @@ sequenceDiagram
 
     HK->>FE: open Hab 201
     FE->>API: GET /v1/locations/{hab201}/restock-preview
-    API->>DB: stock_levels of hab201 where par_level > quantity
+    API->>DB: stock_levels of hab201 where target_quantity > quantity
     API->>DB: source = hab201.restock_from_location_id,<br/>else the parent's
     API->>DB: available quantity of each item in the source
     API-->>FE: [{item: Toalla, shortage: 2, available: 40, willMove: 2},<br/>{item: Agua, shortage: 1, available: 0, willMove: 0}]
@@ -897,15 +898,15 @@ sequenceDiagram
     participant DB as Postgres
 
     FE->>API: GET /v1/locations/{hab201}/stock
-    API->>DB: SELECT i.id, i.sku, i.name, i.unit, i.kind,<br/>s.quantity, s.par_level, s.min_stock<br/>FROM stock_levels s JOIN items i ON i.id = s.item_id<br/>WHERE s.tenant_id = t AND s.location_id = hab201
-    API-->>FE: {data: {items: [{item: {id, sku, name, unit, kind},<br/>quantity, parLevel, shortage, lowStock}], pagination}}
+    API->>DB: SELECT i.id, i.sku, i.name, i.unit, i.kind,<br/>s.quantity, s.target_quantity, s.min_stock<br/>FROM stock_levels s JOIN items i ON i.id = s.item_id<br/>WHERE s.tenant_id = t AND s.location_id = hab201
+    API-->>FE: {data: {items: [{item: {id, sku, name, unit, kind},<br/>quantity, targetQuantity, shortage, lowStock}], pagination}}
 
     FE->>API: GET /v1/locations/{hotelSol}/stock?includeDescendants=true
-    API->>DB: WITH RECURSIVE tree AS (hotelSol and descendants)<br/>SELECT item, SUM(quantity), SUM(par_level)<br/>FROM stock_levels WHERE location_id IN tree GROUP BY item
+    API->>DB: WITH RECURSIVE tree AS (hotelSol and descendants)<br/>SELECT item, SUM(quantity), SUM(target_quantity)<br/>FROM stock_levels WHERE location_id IN tree GROUP BY item
     API-->>FE: totals per item across the hotel, its rooms, storeroom and bar
 ```
 
-`shortage` = max(par − quantity, 0). `lowStock` = quantity ≤ minStock, when minStock is set.
+`shortage` = max(targetQuantity − quantity, 0). `lowStock` = quantity ≤ minStock, when minStock is set.
 
 ### 7.2 Item fields in responses
 
@@ -976,4 +977,4 @@ The nested `category` and `supplier` objects resolve `backend-pending.md` §1.4 
 | `GET /properties/{propertyId}/inventory/alerts/low-stock` | `GET /v1/alerts/low-stock?locationId=` |
 | `GET`, `POST /inventory/categories` | `GET`, `POST /v1/categories` |
 | `/suppliers/...` | `/v1/suppliers/...` |
-| (none) | `restock-preview`, `restock`, `counts`, `par-levels`, `par-templates` |
+| (none) | `restock-preview`, `restock`, `counts`, `targets`, `stock-templates` |
