@@ -282,21 +282,30 @@ Notes:
 - **Every foreign key includes `tenant_id`.** Each parent table has `UNIQUE (tenant_id, id)` and children reference `(tenant_id, x_id)`, so Postgres rejects a row that points to another tenant's data. The line tables carry `tenant_id` for this reason.
 - **Deletes:** `RESTRICT` everywhere (rows are soft-deleted), except line tables, which `CASCADE` from their header (`par_template_lines`, `stock_count_lines`).
 - **The ledger is append-only.** A trigger rejects `UPDATE` and `DELETE` on `stock_operations` and `stock_movements`; mistakes are fixed with a new operation.
-- **Checks in the database:** `stock_levels.quantity >= 0`, movement `quantity > 0`, which of from/to each movement type needs, `reason` on ADJUSTMENT, `unit_price` only on SALE, and ASSET items can't be sellable.
+- **Checks in the database:** `stock_levels.quantity >= 0`, movement `quantity > 0`, which of from/to each movement type needs, `reason` on ADJUSTMENT, `unit_price` only on SALE, ASSET items can't be sellable, and sellable items need a `sale_price`.
 - Emails are plain `text` stored lowercased (not `citext`), because SQLx maps `text` to `String` directly.
 
 ---
 
 ## 4. Inside the API
 
-One Rust crate (`lymon-inventory-api`) built on Axum + SQLx, organized **by feature**. Every feature folder has the same files, and each file has one job:
+One Rust crate (`lymon-inventory-api`) built on Axum + SQLx, organized **by feature**. Every feature folder is split into layer folders, with a `mod.rs` and one file per entity in each:
 
-| File | Holds | Never imports |
+| Folder | Holds | Never imports |
 |---|---|---|
-| `model.rs` | Structs, enums and business rules as pure functions | `sqlx`, `axum` |
-| `repo.rs` | SQL (`sqlx::query!`, checked against the schema at compile time) and row ↔ model mapping | `axum` |
-| `service.rs` | Use cases with several steps or one transaction (only in `stock/` and `counts/`) | `axum` |
-| `routes.rs` | Axum handlers and camelCase request/response DTOs | raw SQL |
+| `models/` | Structs, enums and business rules as pure functions | `sqlx`, `axum` |
+| `repos/` | SQL (`sqlx::query!`, checked against the schema at compile time) and row ↔ model mapping | `axum` |
+| `services/` | Use cases and transactions; every write goes through here | `axum` |
+| `routes/` | Axum handlers and camelCase request/response DTOs | raw SQL |
+
+```
+src/catalog/
+├── mod.rs
+├── models/    mod.rs · category.rs · supplier.rs · item.rs
+├── repos/     mod.rs · category.rs · supplier.rs · item.rs
+├── services/  mod.rs · category.rs · supplier.rs · item.rs
+└── routes/    mod.rs · category.rs · supplier.rs · item.rs
+```
 
 ### 4.1 Modules and the tables they own
 
@@ -305,11 +314,11 @@ flowchart LR
     MAIN["main.rs · app.rs · config.rs<br/>pool, migrations, router,<br/>dispatcher task, shutdown"]
     SHARED["shared/<br/>auth · scope · error · response<br/>pagination · ids · audit"]
 
-    CAT["catalog/<br/>model · repo · routes"]
-    LOC["locations/<br/>model · repo · routes"]
-    STK["stock/<br/>model · repo · service · routes"]
-    CNT["counts/<br/>model · repo · service · routes"]
-    OBX["outbox/<br/>repo · dispatcher"]
+    CAT["catalog/<br/>models · repos · services · routes"]
+    LOC["locations/<br/>models · repos · services · routes"]
+    STK["stock/<br/>models · repos · services · routes"]
+    CNT["counts/<br/>models · repos · services · routes"]
+    OBX["outbox/<br/>models · repos · services"]
 
     T1[("categories<br/>suppliers<br/>items")]
     T2[("locations<br/>par_templates<br/>par_template_lines")]
@@ -332,9 +341,9 @@ flowchart LR
     STK -. "writes event in same tx" .-> OBX
 ```
 
-- **Each table has one owning module**, and only that module's `repo.rs` writes to it.
+- **Each table has one owning module**, and only that module's `repos/` write to it.
 - **Other modules call the owner's functions** instead of querying its table. For example, `stock/` asks `catalog/` for the items of an operation.
-- **One exception, inside a transaction:** a function that writes to the owner's tables can receive the open transaction (`&mut PgConnection`). `counts/` uses this when it posts its COUNT operation through `stock::repo`, so both happen in one transaction.
+- **One exception, inside a transaction:** a function that writes to the owner's tables can receive the open transaction (`&mut PgConnection`). `counts/` uses this when it posts its COUNT operation through `stock::repos`, so both happen in one transaction.
 
 ### 4.2 Path of one request: `POST /v1/operations`
 
@@ -350,18 +359,18 @@ flowchart LR
     end
 
     subgraph ST["stock/"]
-        R["routes.rs<br/>post_operation handler<br/>ValidJson of PostOperationRequest<br/>Idempotency-Key header<br/>checks INVENTORY_EDIT"]
-        SV["service.rs<br/>post_operation()"]
-        M["model.rs<br/>Operation::validate()<br/>direction per type,<br/>sellable and kind rules"]
-        RP["repo.rs<br/>post_operation(tx)<br/>conditional UPDATE,<br/>ON CONFLICT upsert,<br/>INSERT movements"]
+        R["routes/operation.rs<br/>post_operation handler<br/>ValidJson of PostOperationRequest<br/>Idempotency-Key header<br/>checks INVENTORY_EDIT"]
+        SV["services/operation.rs<br/>post_operation()"]
+        M["models/operation.rs<br/>Operation::validate()<br/>direction per type,<br/>sellable and kind rules"]
+        RP["repos/operation.rs<br/>post_operation(tx)<br/>conditional UPDATE,<br/>ON CONFLICT upsert,<br/>INSERT movements"]
     end
 
     subgraph CT["catalog/ and locations/"]
-        LD["repo.rs<br/>load items and<br/>locations of the lines"]
+        LD["repos/<br/>load items and<br/>locations of the lines"]
     end
 
     subgraph OB["outbox/"]
-        OE["repo.rs<br/>insert LOW_STOCK_CROSSED"]
+        OE["repos/event.rs<br/>insert LOW_STOCK_CROSSED"]
     end
 
     DB[("Postgres<br/>one transaction")]
@@ -376,16 +385,16 @@ flowchart LR
     SV --> R --> ENV --> RES["HTTP response"]
 ```
 
-**Simple CRUD skips `service.rs`.** `POST /v1/categories` goes `routes.rs` → `model.rs` (`Category::create`) → `repo.rs` (`insert_category`) and back.
+**Simple CRUD uses the same layers.** `POST /v1/categories` goes `routes/category.rs` → `services/category.rs` → `models/category.rs` (`Category::create`) → `repos/category.rs` (`insert_category`, plus the audit row in the same transaction) and back. Reads can go from route to repo directly.
 
 ### 4.3 Where things are checked
 
 | Check | Where | Example |
 |---|---|---|
 | Token, permission, tenant | `shared/auth.rs` | 401 on a refresh token, 403 without `INVENTORY_EDIT` |
-| Request shape | `routes.rs` DTOs (`serde` + `validator`) | `quantity` missing, bad UUID |
+| Request shape | `routes/` DTOs (`serde` + `validator`) | `quantity` missing, bad UUID |
 | Scope | `shared/scope.rs`, called by the service or handler | staff of Hotel Sol posting to a room of another hotel → 404 |
-| Business rules | `model.rs`, pure functions | SALE of a non-sellable item → 400 |
+| Business rules | `models/`, pure functions | SALE of a non-sellable item → 400 |
 | Last line of defense | Postgres constraints | composite tenant FKs, `quantity >= 0`, movement direction CHECK, unique SKU |
 | SQL correctness | `cargo build` (`sqlx::query!` against the schema) | misspelled column fails the build |
 
@@ -537,7 +546,7 @@ flowchart LR
     j6 -->|"same tenant, else 404"| c_sup
     j7 -->|"CONSUMABLE or ASSET"| c_k
     j8 -->|"default false,<br/>ASSET must be false"| c_s
-    j9 -->|"decimal, 0 or more,<br/>only if sellable"| c_sp
+    j9 -->|"decimal, 0 or more,<br/>required if sellable"| c_sp
     j10 -->|"trim, required"| c_u
     j11 -->|"decimal, 0 or more"| c_min
     j12 --> c_img
