@@ -23,7 +23,7 @@ id_type!(
     LocationId,
     OperationId,
     MovementId,
-    ParTemplateId,
+    StockTemplateId,
     CountId,
     OutboxEventId
 );

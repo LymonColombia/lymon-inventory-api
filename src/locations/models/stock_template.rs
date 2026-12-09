@@ -5,44 +5,45 @@ use rust_decimal::Decimal;
 
 use crate::shared::{
     error::DomainError,
-    ids::{ItemId, ParTemplateId, TenantId},
+    ids::{ItemId, StockTemplateId, TenantId},
     validate,
 };
 
-/// A reusable kit, such as "Standard double room".
+/// A reusable list of items and how many of each a location should hold,
+/// such as "Standard double room": 4 towels, 2 waters.
 #[derive(Debug, Clone)]
-pub struct ParTemplate {
-    pub id: ParTemplateId,
+pub struct StockTemplate {
+    pub id: StockTemplateId,
     pub tenant_id: TenantId,
     pub name: String,
     pub description: Option<String>,
-    pub lines: Vec<ParLine>,
+    pub items: Vec<StockTemplateItem>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParLine {
+pub struct StockTemplateItem {
     pub item_id: ItemId,
-    pub par_qty: Decimal,
+    pub target_quantity: Decimal,
 }
 
-impl ParTemplate {
+impl StockTemplate {
     pub fn create(
         tenant_id: TenantId,
         name: &str,
         description: Option<String>,
-        lines: Vec<ParLine>,
+        items: Vec<StockTemplateItem>,
     ) -> Result<Self, DomainError> {
         let mut seen = HashSet::new();
-        for (index, line) in lines.iter().enumerate() {
-            validate::positive_quantity(line.par_qty, "Par quantity").map_err(|e| {
+        for (index, item) in items.iter().enumerate() {
+            validate::positive_quantity(item.target_quantity, "Target quantity").map_err(|e| {
                 DomainError::Line {
                     line: index,
                     message: e.to_string(),
                 }
             })?;
-            if !seen.insert(line.item_id) {
+            if !seen.insert(item.item_id) {
                 return Err(DomainError::Line {
                     line: index,
                     message: "Item is repeated".into(),
@@ -51,11 +52,11 @@ impl ParTemplate {
         }
         let now = Utc::now();
         Ok(Self {
-            id: ParTemplateId::new(),
+            id: StockTemplateId::new(),
             tenant_id,
             name: validate::required(name, "Name", 120)?,
             description: validate::optional(description, "Description", 500)?,
-            lines,
+            items,
             created_at: now,
             updated_at: now,
         })
@@ -68,11 +69,12 @@ mod tests {
 
     #[test]
     fn rejects_a_repeated_item() {
-        let line = ParLine {
+        let towel = StockTemplateItem {
             item_id: ItemId::new(),
-            par_qty: Decimal::ONE,
+            target_quantity: Decimal::ONE,
         };
-        let result = ParTemplate::create(TenantId::new(), "Kit", None, vec![line.clone(), line]);
+        let result =
+            StockTemplate::create(TenantId::new(), "Kit", None, vec![towel.clone(), towel]);
         assert!(matches!(result, Err(DomainError::Line { line: 1, .. })));
     }
 }

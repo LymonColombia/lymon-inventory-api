@@ -1,2 +1,2 @@
 pub mod location;
-pub mod par_template;
+pub mod stock_template;

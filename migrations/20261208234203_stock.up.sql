@@ -4,7 +4,7 @@ CREATE TABLE stock_levels (
     location_id uuid          NOT NULL,
     quantity    numeric(14,3) NOT NULL DEFAULT 0 CHECK (quantity >= 0),
     min_stock   numeric(14,3) CHECK (min_stock >= 0),
-    par_level   numeric(14,3) CHECK (par_level >= 0),
+    target_quantity   numeric(14,3) CHECK (target_quantity >= 0),
     updated_at  timestamptz   NOT NULL DEFAULT now(),
     CONSTRAINT stock_levels_pkey PRIMARY KEY (item_id, location_id),
     CONSTRAINT stock_levels_item_fk FOREIGN KEY (tenant_id, item_id)

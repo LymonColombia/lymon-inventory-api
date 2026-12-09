@@ -15,7 +15,7 @@ pub struct StockLevel {
     pub location_id: LocationId,
     pub quantity: Decimal,
     pub min_stock: Option<Decimal>,
-    pub par_level: Option<Decimal>,
+    pub target_quantity: Option<Decimal>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -24,26 +24,26 @@ impl StockLevel {
         self.min_stock.is_some_and(|min| self.quantity <= min)
     }
 
-    /// How much is missing to reach par. Zero when there is no par level.
+    /// How much is missing to reach the target quantity. Zero when there is no target.
     pub fn shortage(&self) -> Decimal {
-        self.par_level.map_or(Decimal::ZERO, |par| {
-            (par - self.quantity).max(Decimal::ZERO)
+        self.target_quantity.map_or(Decimal::ZERO, |target| {
+            (target - self.quantity).max(Decimal::ZERO)
         })
     }
 
     pub fn set_thresholds(
         &mut self,
         min_stock: Option<Decimal>,
-        par_level: Option<Decimal>,
+        target_quantity: Option<Decimal>,
     ) -> Result<(), DomainError> {
         let min_stock = min_stock
             .map(|v| validate::quantity(v, "Min stock"))
             .transpose()?;
-        let par_level = par_level
-            .map(|v| validate::quantity(v, "Par level"))
+        let target_quantity = target_quantity
+            .map(|v| validate::quantity(v, "Target quantity"))
             .transpose()?;
         self.min_stock = min_stock;
-        self.par_level = par_level;
+        self.target_quantity = target_quantity;
         self.updated_at = Utc::now();
         Ok(())
     }
@@ -61,7 +61,7 @@ mod tests {
             location_id: LocationId::new(),
             quantity: Decimal::from(1),
             min_stock: None,
-            par_level: Some(Decimal::from(4)),
+            target_quantity: Some(Decimal::from(4)),
             updated_at: Utc::now(),
         };
         assert_eq!(level.shortage(), Decimal::from(3));

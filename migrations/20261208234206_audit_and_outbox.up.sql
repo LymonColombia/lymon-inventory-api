@@ -5,7 +5,7 @@ CREATE TABLE audit_log (
     actor_email  text        NOT NULL,
     action       text        NOT NULL,
     entity_type  text        NOT NULL CHECK (entity_type IN ('ITEM', 'CATEGORY', 'SUPPLIER', 'LOCATION',
-                                                             'PAR_TEMPLATE', 'STOCK_LEVEL', 'STOCK_COUNT')),
+                                                             'STOCK_TEMPLATE', 'STOCK_LEVEL', 'STOCK_COUNT')),
     entity_id    uuid        NOT NULL,
     before_value jsonb,
     after_value  jsonb,
