@@ -117,36 +117,3 @@ impl Location {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn input() -> LocationInput {
-        LocationInput {
-            parent_id: None,
-            kind: LocationKind::Space,
-            subtype: Some("room".into()),
-            name: "Hab 201".into(),
-            code: None,
-            restock_from_location_id: None,
-        }
-    }
-
-    #[test]
-    fn uppercases_the_subtype() {
-        let room = Location::create(TenantId::new(), input(), None).unwrap();
-        assert_eq!(room.subtype.as_deref(), Some("ROOM"));
-    }
-
-    #[test]
-    fn cannot_move_under_its_own_child() {
-        let mut hotel = Location::create(TenantId::new(), input(), None).unwrap();
-        let child = LocationId::new();
-        let moved = LocationInput {
-            parent_id: Some(child),
-            ..input()
-        };
-        assert!(hotel.update(moved, &[hotel.id]).is_err());
-    }
-}

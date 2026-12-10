@@ -3,7 +3,8 @@ use serde_json::Value;
 
 use crate::shared::ids::{OutboxEventId, TenantId};
 
-const MAX_BACKOFF_SECONDS: i64 = 3600;
+/// Longest wait, in seconds, between two delivery attempts.
+pub const MAX_BACKOFF_SECONDS: i64 = 3600;
 
 /// A notification waiting to be delivered to LyHost.
 #[derive(Debug, Clone)]
@@ -51,26 +52,5 @@ impl OutboxEvent {
             .min(MAX_BACKOFF_SECONDS);
         self.last_error = Some(error.into());
         self.next_attempt_at = now + TimeDelta::seconds(seconds);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn backoff_doubles_and_is_capped() {
-        let mut event = OutboxEvent::new(TenantId::new(), "LOW_STOCK_CROSSED", Value::Null);
-        let now = Utc::now();
-        event.mark_failed("timeout", now);
-        assert_eq!(event.next_attempt_at - now, TimeDelta::seconds(2));
-        event.mark_failed("timeout", now);
-        assert_eq!(event.next_attempt_at - now, TimeDelta::seconds(4));
-        event.attempts = 100;
-        event.mark_failed("timeout", now);
-        assert_eq!(
-            event.next_attempt_at - now,
-            TimeDelta::seconds(MAX_BACKOFF_SECONDS)
-        );
     }
 }
