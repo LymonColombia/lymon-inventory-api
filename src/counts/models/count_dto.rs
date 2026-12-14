@@ -13,9 +13,7 @@ pub struct OpenCountRequest {
     pub location_id: LocationId,
 }
 
-/// `PUT /v1/counts/{id}/lines`, with a required `Idempotency-Key` header.
-/// Retrying with the same key changes nothing; a new key is a new count of
-/// the items it lists.
+/// `PUT /v1/counts/{id}/lines`
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordCountLinesRequest {

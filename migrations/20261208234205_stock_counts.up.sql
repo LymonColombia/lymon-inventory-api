@@ -26,10 +26,7 @@ CREATE TABLE stock_count_lines (
     item_id      uuid          NOT NULL,
     expected_qty numeric(14,3) NOT NULL CHECK (expected_qty >= 0),
     counted_qty  numeric(14,3) CHECK (counted_qty >= 0),
-    -- Idempotency-Key of the request that recorded counted_qty.
-    request_key  text          CHECK (length(request_key) BETWEEN 1 AND 200),
     CONSTRAINT stock_count_lines_pkey PRIMARY KEY (count_id, item_id),
-    CONSTRAINT stock_count_lines_key_when_counted CHECK ((counted_qty IS NULL) = (request_key IS NULL)),
     CONSTRAINT stock_count_lines_count_fk FOREIGN KEY (tenant_id, count_id)
         REFERENCES stock_counts (tenant_id, id) ON DELETE CASCADE,
     CONSTRAINT stock_count_lines_item_fk FOREIGN KEY (tenant_id, item_id)

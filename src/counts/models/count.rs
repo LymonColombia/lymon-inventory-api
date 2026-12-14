@@ -41,9 +41,6 @@ pub struct CountLine {
     pub expected_qty: Decimal,
     /// `None` until someone counts it.
     pub counted_qty: Option<Decimal>,
-    /// `Idempotency-Key` of the request that recorded `counted_qty`. A retry of
-    /// that request finds it here and changes nothing.
-    pub request_key: Option<String>,
 }
 
 impl StockCount {
@@ -59,7 +56,6 @@ impl StockCount {
                 item_id,
                 expected_qty,
                 counted_qty: None,
-                request_key: None,
             })
             .collect();
         Self {
@@ -82,32 +78,26 @@ impl StockCount {
     /// because posting applies the difference as a delta.
     /// An item that was not expected is added as a new line.
     ///
-    /// `request_key` is the request's `Idempotency-Key`. One key is one physical
-    /// observation: a retry with the key that recorded the line changes nothing,
-    /// so a stock movement since then can't shift the baseline under the same
-    /// counted quantity. A new key is a new count and takes a new baseline.
+    /// "Now" is when the line is saved, not when the item was physically
+    /// counted: stock moving in between skews the line. This is an accepted
+    /// limitation; see `data-model-and-flows.md` §6.4.
     pub fn record(
         &mut self,
         item_id: ItemId,
         counted: Decimal,
         on_hand: Decimal,
-        request_key: &str,
     ) -> Result<(), DomainError> {
         self.ensure_open()?;
         let counted = validate::quantity(counted, "Counted quantity")?;
-        let request_key = validate::required(request_key, "Idempotency key", 200)?;
         match self.lines.iter_mut().find(|line| line.item_id == item_id) {
-            Some(line) if line.request_key.as_deref() == Some(request_key.as_str()) => {}
             Some(line) => {
                 line.expected_qty = on_hand;
                 line.counted_qty = Some(counted);
-                line.request_key = Some(request_key);
             }
             None => self.lines.push(CountLine {
                 item_id,
                 expected_qty: on_hand,
                 counted_qty: Some(counted),
-                request_key: Some(request_key),
             }),
         }
         Ok(())

@@ -246,7 +246,6 @@ erDiagram
         uuid item_id PK, FK
         numeric expected_qty "on hand when counted (when opened until then)"
         numeric counted_qty "nullable until counted"
-        text request_key "Idempotency-Key that recorded counted_qty"
     }
 
     audit_log {
@@ -815,8 +814,8 @@ sequenceDiagram
     FE->>API: POST /v1/counts {locationId: hab201}
     API->>DB: INSERT stock_counts (OPEN)<br/>INSERT stock_count_lines with expected_qty = current quantity
     API-->>FE: {countId, lines: [{item, expectedQty}]}
-    FE->>API: PUT /v1/counts/{id}/lines<br/>Idempotency-Key: c1<br/>[{itemId: toalla, countedQty: 1}, {itemId: secador, countedQty: 1}]
-    API->>DB: skip lines already recorded with key c1 (a retry)<br/>SELECT quantity FROM stock_levels (current on hand)<br/>UPDATE stock_count_lines SET counted_qty,<br/>expected_qty = current quantity, request_key = c1
+    FE->>API: PUT /v1/counts/{id}/lines<br/>[{itemId: toalla, countedQty: 1}, {itemId: secador, countedQty: 1}]
+    API->>DB: SELECT quantity FROM stock_levels (current on hand)<br/>UPDATE stock_count_lines SET counted_qty, expected_qty = current quantity
     FE->>API: POST /v1/counts/{id}/post
     API->>DB: BEGIN
     API->>DB: difference per line = counted_qty - expected_qty (on hand when counted)
@@ -833,12 +832,11 @@ sequenceDiagram
 
 The snapshot from opening is only a hint shown to the person counting.
 
-`PUT /lines` requires an `Idempotency-Key`, and each line keeps the key that recorded it. One key is one physical observation:
+**Accepted limitation.** The baseline is the stock on record when the API saves the line, read from `stock_levels` in the same transaction, not the moment the item was physically counted. Stock that moves between counting an item and saving it skews that line by that amount. So does a retry of `PUT /lines` after such a movement. This is deliberate: those windows are seconds long, and closing them exactly needs either client clocks the server can't trust or locking the location against sales while a count is open. The safeguards are:
 
-- **Same key again** (a retry after a lost response): the line is left as it is. Without this, a retry after a sale would take a new baseline for the old counted quantity. Example: 4 counted against 5 (−1), 1 sold, retry. A new baseline of 4 would drop the −1, and posting would leave 4 instead of 3.
-- **New key** (someone counted again): the line takes the new counted quantity and a new baseline.
-
-The frontend creates one key per submission of the count form and reuses it only when resending that same submission.
+- the count screen saves each item as it is counted, so the window stays short;
+- the count's `difference` per line is shown before posting, so a person confirms it;
+- an odd result is corrected with a recount of that item, or an `ADJUSTMENT`.
 
 ### 6.5 Guest charge from the LyHost backend (Phase 2 flow, same endpoint)
 
