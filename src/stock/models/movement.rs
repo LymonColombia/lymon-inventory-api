@@ -1,22 +1,13 @@
 use rust_decimal::Decimal;
 
+use super::movement_type::MovementType;
 use crate::{
     catalog::models::item::{Item, ItemKind},
     shared::{
         ids::{ItemId, LocationId, MovementId},
-        text_enum::text_enum,
         validate,
     },
 };
-
-text_enum!(MovementType {
-    In => "IN",
-    Out => "OUT",
-    Transfer => "TRANSFER",
-    Adjustment => "ADJUSTMENT",
-    Sale => "SALE",
-    InternalUse => "INTERNAL_USE",
-});
 
 /// One line of an operation. `quantity` is always positive; direction comes from `from` / `to`.
 #[derive(Debug, Clone)]
@@ -70,6 +61,22 @@ impl Movement {
         if self.kind == MovementType::InternalUse && item.kind != ItemKind::Consumable {
             return Err("Only consumables can be used internally".into());
         }
+        if !item.is_active && !self.clears_stock() {
+            return Err(
+                "The item is inactive: its stock can only be issued, used up or adjusted down"
+                    .into(),
+            );
+        }
         Ok(())
+    }
+
+    /// Takes stock out without selling it. An inactive item allows only these,
+    /// so what is left on the shelves can still be cleared and counted.
+    fn clears_stock(&self) -> bool {
+        match self.kind {
+            MovementType::Out | MovementType::InternalUse => true,
+            MovementType::Adjustment => self.to_location_id.is_none(),
+            MovementType::In | MovementType::Transfer | MovementType::Sale => false,
+        }
     }
 }

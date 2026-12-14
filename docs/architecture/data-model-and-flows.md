@@ -244,7 +244,7 @@ erDiagram
         uuid tenant_id "part of both composite FKs"
         uuid count_id PK, FK
         uuid item_id PK, FK
-        numeric expected_qty "snapshot when opened"
+        numeric expected_qty "on hand when counted (when opened until then)"
         numeric counted_qty "nullable until counted"
     }
 
@@ -272,6 +272,7 @@ erDiagram
         timestamptz next_attempt_at "retry backoff, worker waits until then"
         timestamptz created_at
         timestamptz delivered_at "null until webhook 2xx"
+        timestamptz failed_at "set when delivery is given up"
     }
 ```
 
@@ -814,17 +815,22 @@ sequenceDiagram
     API->>DB: INSERT stock_counts (OPEN)<br/>INSERT stock_count_lines with expected_qty = current quantity
     API-->>FE: {countId, lines: [{item, expectedQty}]}
     FE->>API: PUT /v1/counts/{id}/lines<br/>[{itemId: toalla, countedQty: 1}, {itemId: secador, countedQty: 1}]
-    API->>DB: UPDATE stock_count_lines SET counted_qty
+    API->>DB: SELECT quantity FROM stock_levels (current on hand)<br/>UPDATE stock_count_lines SET counted_qty, expected_qty = current quantity
     FE->>API: POST /v1/counts/{id}/post
     API->>DB: BEGIN
-    API->>DB: difference per line = counted_qty - expected_qty
+    API->>DB: difference per line = counted_qty - expected_qty (on hand when counted)
     API->>DB: post COUNT operation with ADJUSTMENT lines<br/>(toalla: from hab201, qty 1, reason count)
     API->>DB: UPDATE stock_counts SET status = POSTED, operation_id, posted_at
     API->>DB: COMMIT
     API-->>FE: {operationId, adjustments: [{item: Toalla, delta: -1}]}
 ```
 
-The difference is applied as a delta, so movements made between opening and posting the count are not lost.
+`expected_qty` is taken again when each line is counted, so the difference is measured against the stock at that moment, then applied as a delta when posting:
+
+- A movement **before** an item is counted is already in what was counted. Example: 5 towels when the count opens, 3 sold, 2 counted. On hand at counting is 2, so the difference is 0 and the sale is not taken off twice.
+- A movement **after** an item is counted is kept. Example: 5 on hand, 4 counted (difference −1), then 1 sold (on hand 4). Posting takes 1 off: 3, which is what is on the shelf.
+
+The snapshot from opening is only a hint shown to the person counting.
 
 ### 6.5 Guest charge from the LyHost backend (Phase 2 flow, same endpoint)
 
@@ -844,13 +850,15 @@ sequenceDiagram
     Note over BE: LyHost adds the charge to the guest folio
 
     loop every few seconds
-        DSP->>DB: SELECT … FROM outbox_events<br/>WHERE delivered_at IS NULL<br/>FOR UPDATE SKIP LOCKED LIMIT 50
+        DSP->>DB: SELECT … FROM outbox_events<br/>WHERE delivered_at IS NULL AND failed_at IS NULL<br/>AND next_attempt_at <= now()<br/>FOR UPDATE SKIP LOCKED LIMIT 50
         DSP->>BE: POST LYHOST_WEBHOOK_URL<br/>X-Signature: HMAC-SHA256(payload)
         BE-->>DSP: 2xx
         DSP->>DB: UPDATE outbox_events SET delivered_at = now()
     end
     Note over BE: LyHost emails the tenant owner (Brevo)
 ```
+
+Delivery is retried with a backoff of 2, 4, 8… seconds, capped at one hour, and given up after 20 attempts (about 9 hours): the dispatcher sets `failed_at` and stops picking the event up. A 4xx answer other than 408 or 429 means LyHost will never accept the event, so it is given up at once. Events with `failed_at` set are kept for inspection and can be re-queued by clearing `failed_at` and resetting `attempts`.
 
 ### 6.6 LyHost keeps the location tree in step
 
@@ -961,6 +969,22 @@ flowchart LR
 ```
 
 The nested `category` and `supplier` objects resolve `backend-pending.md` §1.4 and §6.3. The frontend no longer makes one request per supplier to show names.
+
+### 7.3 Two low-stock thresholds
+
+There are two thresholds because they answer two different questions. They are not two versions of the same number, so they can disagree and both be right: the tenant can have plenty of towels overall while one storeroom runs out.
+
+| Threshold | Compared with | Question it answers | Shown as | Set with |
+| --- | --- | --- | --- | --- |
+| `items.min_stock` | the item's total across every location of the tenant | Do we need to buy more from the supplier? | `lowStock` on items, `GET /v1/items?lowStock=true` | `POST/PATCH /v1/items` |
+| `stock_levels.min_stock` | the quantity in one location | Does this place need refilling from a storeroom? | `lowStock` on stock levels, `GET /v1/alerts/low-stock` | `PUT /v1/locations/{id}/targets` |
+
+Both drive the `LOW_STOCK_CROSSED` event, and only when a quantity goes from above the threshold to at or below it. The payload says which threshold was crossed:
+
+- `{"threshold": "ITEM_TOTAL", "itemId", "quantity", "minStock"}`
+- `{"threshold": "LOCATION", "itemId", "locationId", "quantity", "minStock"}`
+
+An operation that crosses both sends two events.
 
 ---
 

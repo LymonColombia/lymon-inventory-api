@@ -2,10 +2,7 @@ use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-use super::{
-    movement::{Movement, MovementType},
-    operation::OperationType,
-};
+use super::{movement::Movement, movement_type::MovementType, operation::OperationType};
 use crate::shared::ids::{ItemId, LocationId, MovementId, OperationId};
 
 /// `GET /v1/movements`

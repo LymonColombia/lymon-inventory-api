@@ -14,6 +14,8 @@ pub struct StockLevel {
     pub item_id: ItemId,
     pub location_id: LocationId,
     pub quantity: Decimal,
+    /// Low-stock threshold for this location alone. The item's own `min_stock`
+    /// is for the tenant total; see `data-model-and-flows.md` §7.3.
     pub min_stock: Option<Decimal>,
     pub target_quantity: Option<Decimal>,
     pub updated_at: DateTime<Utc>,

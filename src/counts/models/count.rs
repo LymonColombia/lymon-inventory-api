@@ -36,7 +36,8 @@ pub struct StockCount {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CountLine {
     pub item_id: ItemId,
-    /// Quantity on record when the count was opened.
+    /// Quantity on record when the line was counted. Until then, the quantity
+    /// when the count was opened, shown as a hint to the person counting.
     pub expected_qty: Decimal,
     /// `None` until someone counts it.
     pub counted_qty: Option<Decimal>,
@@ -70,22 +71,36 @@ impl StockCount {
         }
     }
 
-    /// An item that was not expected is added with `expected_qty` 0.
-    pub fn record(&mut self, item_id: ItemId, counted: Decimal) -> Result<(), DomainError> {
+    /// `on_hand` is the quantity on record for the item right now, read in the
+    /// same transaction. It replaces the snapshot taken at opening, so the
+    /// difference is measured at the moment of counting: movements before it are
+    /// already reflected in what was counted, and movements after it are kept
+    /// because posting applies the difference as a delta.
+    /// An item that was not expected is added as a new line.
+    pub fn record(
+        &mut self,
+        item_id: ItemId,
+        counted: Decimal,
+        on_hand: Decimal,
+    ) -> Result<(), DomainError> {
         self.ensure_open()?;
         let counted = validate::quantity(counted, "Counted quantity")?;
         match self.lines.iter_mut().find(|line| line.item_id == item_id) {
-            Some(line) => line.counted_qty = Some(counted),
+            Some(line) => {
+                line.expected_qty = on_hand;
+                line.counted_qty = Some(counted);
+            }
             None => self.lines.push(CountLine {
                 item_id,
-                expected_qty: Decimal::ZERO,
+                expected_qty: on_hand,
                 counted_qty: Some(counted),
             }),
         }
         Ok(())
     }
 
-    /// ADJUSTMENT lines for the differences. Lines nobody counted are left alone.
+    /// ADJUSTMENT lines for `counted - on hand at counting`, applied to the stock
+    /// as it is when posting. Lines nobody counted are left alone.
     pub fn adjustment_lines(&self) -> Vec<NewLine> {
         self.lines
             .iter()

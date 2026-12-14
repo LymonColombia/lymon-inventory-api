@@ -29,3 +29,13 @@ fn rejects_a_bad_email() {
     };
     assert!(Supplier::create(TenantId::new(), bad).is_err());
 }
+
+#[test]
+fn the_nit_length_limit_applies_after_uppercasing() {
+    // 26 characters, 52 once "ß" becomes "SS": over the 50 the column allows.
+    let bad = SupplierInput {
+        nit: "ß".repeat(26),
+        ..input()
+    };
+    assert!(Supplier::create(TenantId::new(), bad).is_err());
+}

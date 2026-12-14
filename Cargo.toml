@@ -16,7 +16,6 @@ chrono = { version = "0.4", features = ["serde"] }
 rust_decimal = { version = "1", features = ["serde-with-str"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-validator = { version = "0.20", features = ["derive"] }
 jsonwebtoken = "9"
 thiserror = "2"
 tracing = "0.1"

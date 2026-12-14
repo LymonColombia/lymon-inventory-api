@@ -21,3 +21,13 @@ fn cannot_move_under_its_own_child() {
     };
     assert!(hotel.update(moved, &[hotel.id]).is_err());
 }
+
+#[test]
+fn the_length_limit_applies_after_uppercasing() {
+    // 26 characters, 52 once "ß" becomes "SS": over the 50 the column allows.
+    let input = LocationInput {
+        subtype: Some("ß".repeat(26)),
+        ..location_input()
+    };
+    assert!(Location::create(TenantId::new(), input, None).is_err());
+}

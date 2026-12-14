@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 
-use super::movement::{Movement, MovementType};
+use super::{movement::Movement, movement_type::MovementType};
 use crate::{
     catalog::models::item::Item,
     shared::{

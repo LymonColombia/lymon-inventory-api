@@ -62,7 +62,8 @@ pub struct LocationInput {
 impl LocationInput {
     fn normalized(self) -> Result<Self, DomainError> {
         Ok(Self {
-            subtype: validate::optional(self.subtype, "Subtype", 50)?.map(|s| s.to_uppercase()),
+            // Uppercase first: it can lengthen the text ("ß" → "SS").
+            subtype: validate::optional(self.subtype.map(|s| s.to_uppercase()), "Subtype", 50)?,
             name: validate::required(&self.name, "Name", 120)?,
             code: validate::optional(self.code, "Code", 50)?,
             ..self

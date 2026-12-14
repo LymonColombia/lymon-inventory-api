@@ -25,7 +25,10 @@ CREATE TABLE outbox_events (
     last_error      text,
     next_attempt_at timestamptz NOT NULL DEFAULT now(),
     created_at      timestamptz NOT NULL DEFAULT now(),
-    delivered_at    timestamptz
+    delivered_at    timestamptz,
+    -- Set when delivery is given up: too many attempts, or the receiver rejected it.
+    failed_at       timestamptz,
+    CONSTRAINT outbox_events_one_outcome CHECK (delivered_at IS NULL OR failed_at IS NULL)
 );
 CREATE INDEX outbox_events_pending_idx
-    ON outbox_events (next_attempt_at) WHERE delivered_at IS NULL;
+    ON outbox_events (next_attempt_at) WHERE delivered_at IS NULL AND failed_at IS NULL;

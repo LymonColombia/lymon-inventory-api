@@ -32,9 +32,11 @@ pub struct SupplierInput {
 
 impl SupplierInput {
     /// Email is stored lowercased and NIT uppercased, so uniqueness ignores case.
+    /// The case changes before the length checks, because it can lengthen the
+    /// text ("ß" → "SS").
     fn normalized(self) -> Result<Self, DomainError> {
         let contact_email =
-            validate::required(&self.contact_email, "Contact email", 254)?.to_lowercase();
+            validate::required(&self.contact_email.to_lowercase(), "Contact email", 254)?;
         let valid_email = contact_email.split_once('@').is_some_and(|(user, domain)| {
             !user.is_empty() && !domain.is_empty() && !domain.contains('@')
         });
@@ -47,7 +49,7 @@ impl SupplierInput {
             contact_phone: validate::required(&self.contact_phone, "Contact phone", 30)?,
             country: validate::required(&self.country, "Country", 80)?,
             city: validate::required(&self.city, "City", 80)?,
-            nit: validate::required(&self.nit, "NIT", 50)?.to_uppercase(),
+            nit: validate::required(&self.nit.to_uppercase(), "NIT", 50)?,
         })
     }
 }

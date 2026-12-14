@@ -85,11 +85,16 @@ CREATE INDEX stock_movements_to_idx ON stock_movements (tenant_id, to_location_i
     WHERE to_location_id IS NOT NULL;
 
 -- The ledger can't be edited or deleted, not even by mistake.
+-- Row triggers don't fire on TRUNCATE, so a statement trigger covers it.
 CREATE FUNCTION forbid_ledger_changes() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     RAISE EXCEPTION '% is append-only', TG_TABLE_NAME;
 END $$;
 CREATE TRIGGER stock_operations_append_only BEFORE UPDATE OR DELETE ON stock_operations
     FOR EACH ROW EXECUTE FUNCTION forbid_ledger_changes();
+CREATE TRIGGER stock_operations_no_truncate BEFORE TRUNCATE ON stock_operations
+    FOR EACH STATEMENT EXECUTE FUNCTION forbid_ledger_changes();
 CREATE TRIGGER stock_movements_append_only BEFORE UPDATE OR DELETE ON stock_movements
     FOR EACH ROW EXECUTE FUNCTION forbid_ledger_changes();
+CREATE TRIGGER stock_movements_no_truncate BEFORE TRUNCATE ON stock_movements
+    FOR EACH STATEMENT EXECUTE FUNCTION forbid_ledger_changes();

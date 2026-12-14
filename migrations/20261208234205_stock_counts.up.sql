@@ -32,3 +32,20 @@ CREATE TABLE stock_count_lines (
     CONSTRAINT stock_count_lines_item_fk FOREIGN KEY (tenant_id, item_id)
         REFERENCES items (tenant_id, id) ON DELETE RESTRICT
 );
+
+-- Lines are frozen once their count is posted or cancelled. FOR SHARE waits for
+-- a posting in progress, so a line can't slip in while the count is posted.
+CREATE FUNCTION forbid_closed_count_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    line_count_id uuid := CASE WHEN TG_OP = 'DELETE' THEN OLD.count_id ELSE NEW.count_id END;
+    count_status  text;
+BEGIN
+    SELECT status INTO count_status FROM stock_counts WHERE id = line_count_id FOR SHARE;
+    -- No row means the count itself is being deleted, which cascades here.
+    IF count_status <> 'OPEN' THEN
+        RAISE EXCEPTION 'count % is %', line_count_id, count_status;
+    END IF;
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+END $$;
+CREATE TRIGGER stock_count_lines_only_when_open BEFORE INSERT OR UPDATE OR DELETE ON stock_count_lines
+    FOR EACH ROW EXECUTE FUNCTION forbid_closed_count_changes();

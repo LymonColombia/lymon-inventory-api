@@ -90,3 +90,27 @@ fn an_adjustment_needs_a_reason_and_a_count_gets_one() {
     let count = post(OperationType::Count, water(), room, None).unwrap();
     assert_eq!(count.lines[0].reason.as_deref(), Some("count"));
 }
+
+fn inactive() -> Item {
+    Item {
+        is_active: false,
+        ..item(ItemKind::Consumable, true)
+    }
+}
+
+#[test]
+fn an_inactive_item_cannot_come_in_move_or_be_sold() {
+    let (room, store) = (Some(LocationId::new()), Some(LocationId::new()));
+    assert!(post(OperationType::Receipt, inactive(), None, room).is_err());
+    assert!(post(OperationType::Transfer, inactive(), store, room).is_err());
+    assert!(post(OperationType::Sale, inactive(), room, None).is_err());
+    assert!(post(OperationType::Count, inactive(), None, room).is_err());
+}
+
+#[test]
+fn an_inactive_items_stock_can_still_be_cleared() {
+    let room = Some(LocationId::new());
+    assert!(post(OperationType::Issue, inactive(), room, None).is_ok());
+    assert!(post(OperationType::InternalUse, inactive(), room, None).is_ok());
+    assert!(post(OperationType::Count, inactive(), room, None).is_ok());
+}

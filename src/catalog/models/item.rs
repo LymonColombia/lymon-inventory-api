@@ -28,7 +28,8 @@ pub struct Item {
     pub is_sellable: bool,
     pub sale_price: Option<Decimal>,
     pub unit: String,
-    /// Low-stock threshold for the tenant total.
+    /// Low-stock threshold for the tenant total. Each location can have its own
+    /// in `StockLevel::min_stock`; see `data-model-and-flows.md` §7.3.
     pub min_stock: Decimal,
     pub image_key: Option<String>,
     pub is_active: bool,
