@@ -26,20 +26,27 @@ CREATE TABLE stock_count_lines (
     item_id      uuid          NOT NULL,
     expected_qty numeric(14,3) NOT NULL CHECK (expected_qty >= 0),
     counted_qty  numeric(14,3) CHECK (counted_qty >= 0),
+    -- Idempotency-Key of the request that recorded counted_qty.
+    request_key  text          CHECK (length(request_key) BETWEEN 1 AND 200),
     CONSTRAINT stock_count_lines_pkey PRIMARY KEY (count_id, item_id),
+    CONSTRAINT stock_count_lines_key_when_counted CHECK ((counted_qty IS NULL) = (request_key IS NULL)),
     CONSTRAINT stock_count_lines_count_fk FOREIGN KEY (tenant_id, count_id)
         REFERENCES stock_counts (tenant_id, id) ON DELETE CASCADE,
     CONSTRAINT stock_count_lines_item_fk FOREIGN KEY (tenant_id, item_id)
         REFERENCES items (tenant_id, id) ON DELETE RESTRICT
 );
 
--- Lines are frozen once their count is posted or cancelled. FOR SHARE waits for
--- a posting in progress, so a line can't slip in while the count is posted.
+-- Lines are frozen once their count is posted or cancelled, and never move to
+-- another count. FOR SHARE waits for a posting in progress, so a line can't
+-- slip in while the count is posted.
 CREATE FUNCTION forbid_closed_count_changes() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-    line_count_id uuid := CASE WHEN TG_OP = 'DELETE' THEN OLD.count_id ELSE NEW.count_id END;
+    line_count_id uuid := CASE WHEN TG_OP = 'INSERT' THEN NEW.count_id ELSE OLD.count_id END;
     count_status  text;
 BEGIN
+    IF TG_OP = 'UPDATE' AND NEW.count_id IS DISTINCT FROM OLD.count_id THEN
+        RAISE EXCEPTION 'a count line can''t move to another count';
+    END IF;
     SELECT status INTO count_status FROM stock_counts WHERE id = line_count_id FOR SHARE;
     -- No row means the count itself is being deleted, which cascades here.
     IF count_status <> 'OPEN' THEN
