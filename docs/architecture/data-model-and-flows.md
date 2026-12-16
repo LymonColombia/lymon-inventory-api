@@ -967,7 +967,7 @@ flowchart LR
     c8 --> r8
     c9 --> r9
     c10 --> r10
-    c9 -->|"totalStock at or below minStock"| r11
+    c9 -->|"totalStock at or below minStock,<br/>when minStock is above 0"| r11
     c10 --> r11
     c11 -->|"signed URL"| r12
     c12 --> r13

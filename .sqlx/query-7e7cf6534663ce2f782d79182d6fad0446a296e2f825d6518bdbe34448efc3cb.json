@@ -1,0 +1,252 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id, i.tenant_id, i.sku, i.barcode, i.name, i.description, i.category_id,\n                  i.supplier_id, i.kind, i.is_sellable, i.sale_price, i.unit, i.min_stock,\n                  i.image_key, i.is_active, i.created_at, i.updated_at,\n                  c.name AS category_name, s.name AS \"supplier_name?\",\n                  st.total AS \"total_stock!\"\n           FROM items i\n           JOIN categories c ON c.tenant_id = i.tenant_id AND c.id = i.category_id\n           LEFT JOIN suppliers s ON s.tenant_id = i.tenant_id AND s.id = i.supplier_id\n           CROSS JOIN LATERAL (\n               SELECT COALESCE(sum(quantity), 0) AS total\n               FROM stock_levels sl WHERE sl.tenant_id = i.tenant_id AND sl.item_id = i.id\n           ) st\n           WHERE i.tenant_id = $1 AND i.id = $2 AND i.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "sku",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "sku"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "barcode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "barcode"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "category_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "category_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "supplier_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "supplier_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "is_sellable",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "is_sellable"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "sale_price",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "sale_price"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "unit",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "unit"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "min_stock",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "min_stock"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "image_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "image_key"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "is_active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "is_active"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "category_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "categories",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "supplier_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suppliers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "total_stock!",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "7e7cf6534663ce2f782d79182d6fad0446a296e2f825d6518bdbe34448efc3cb"
+}

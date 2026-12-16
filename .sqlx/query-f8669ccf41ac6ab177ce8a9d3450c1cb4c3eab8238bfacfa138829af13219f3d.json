@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\"\n           FROM items i\n           CROSS JOIN LATERAL (\n               SELECT COALESCE(sum(quantity), 0) AS total\n               FROM stock_levels sl WHERE sl.tenant_id = i.tenant_id AND sl.item_id = i.id\n           ) st\n           WHERE i.tenant_id = $1 AND i.deleted_at IS NULL\n             AND ($2::text IS NULL\n                  OR strpos(lower(i.name), lower($2)) > 0\n                  OR strpos(lower(i.sku), lower($2)) > 0\n                  OR strpos(lower(coalesce(i.barcode, '')), lower($2)) > 0)\n             AND ($3::uuid IS NULL OR i.category_id = $3)\n             AND ($4::uuid IS NULL OR i.supplier_id = $4)\n             AND ($5::text IS NULL OR i.kind = $5)\n             AND ($6::bool IS NULL OR i.is_sellable = $6)\n             AND ($7::bool IS NULL OR i.is_active = $7)\n             AND ($8::bool IS NULL OR (i.min_stock > 0 AND st.total <= i.min_stock) = $8)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f8669ccf41ac6ab177ce8a9d3450c1cb4c3eab8238bfacfa138829af13219f3d"
+}

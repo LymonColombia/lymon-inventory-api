@@ -46,7 +46,13 @@ fn an_unknown_kind_lists_the_allowed_ones() {
 fn response_is_camel_case_with_named_refs() {
     let request: CreateItemRequest = serde_json::from_value(create_body()).unwrap();
     let item = Item::create(TenantId::new(), request.into()).unwrap();
-    let json = serde_json::to_value(ItemResponse::new(item, "Minibar".into(), None)).unwrap();
+    let json = serde_json::to_value(ItemResponse::new(
+        item,
+        "Minibar".into(),
+        None,
+        Decimal::ZERO,
+    ))
+    .unwrap();
     assert_eq!(json["kind"], "CONSUMABLE");
     assert_eq!(json["category"]["name"], "Minibar");
     assert_eq!(json["isSellable"], true);

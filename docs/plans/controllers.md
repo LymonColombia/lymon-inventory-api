@@ -164,6 +164,8 @@ async fn create(
 
 ## 5. Order of work
 
+**Step 3 is done** (items, and `GET /v1/suppliers/{id}/items`). `GET /v1/items/{id}/stock` moved to step 4, since it is filtered by location scope. Item responses carry `totalStock` and `lowStock`; `lowStock` needs a threshold (`minStock` above 0), so a new item with the default 0 is never flagged. `imageUrl` waits for image storage; responses carry `imageKey` meanwhile.
+
 **Step 2 is done** (categories and suppliers). `GET /v1/suppliers/{id}/items` moved to step 3, since it returns items. Field validation now answers `VALIDATION_ERROR`, and business rules `DOMAIN_RULE_VIOLATION` (`DomainError::Invalid` vs `Rule`).
 
 **Step 1 is done.** Two pieces moved to step 4, where they are first needed: resolving a `Scope` to location ids (the type and the token parsing are in place) and the service-key login. The client IP is not yet recorded in `audit_log`. Unknown routes answer 404 `ROUTE_NOT_FOUND` in the error shape.
