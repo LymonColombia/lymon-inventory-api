@@ -29,7 +29,7 @@ fn with_assignments(assignments: Vec<Value>) -> Value {
 }
 
 fn resources(ids: &[&str]) -> Scope {
-    Scope::Resources(ids.iter().map(|id| id.to_string()).collect::<BTreeSet<_>>())
+    Scope::Resources(ids.iter().map(ToString::to_string).collect::<BTreeSet<_>>())
 }
 
 fn unauthorized(result: Result<Principal, AppError>) -> String {
