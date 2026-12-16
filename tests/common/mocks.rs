@@ -1,9 +1,9 @@
-//! Test doubles for the repository and service boundaries.
+//! Doubles for services outside this API.
 //!
-//! Each double implements the trait its real counterpart implements, keeps
-//! its rows in memory, and is named after it: `InMemoryItemRepo` stands in for
-//! the Postgres item repo. Service tests build the service on top of these, so
-//! they run without a database. Repos themselves are tested against Postgres
-//! with `#[sqlx::test]`, never with a double.
+//! Nothing inside the API is mocked: repos are plain functions over a
+//! connection, and services and routes are tested on a throwaway Postgres
+//! from `#[sqlx::test]` (see `docs/architecture/testing.md`). What goes here
+//! are stand-ins for the systems this API calls, such as a fake LyHost webhook
+//! receiver for the outbox dispatcher.
 //!
-//! Empty until the repo traits exist.
+//! Empty until the outbox dispatcher exists.

@@ -1,5 +1,8 @@
+pub mod app;
 pub mod catalog;
+pub mod config;
 pub mod counts;
+pub mod health;
 pub mod locations;
 pub mod outbox;
 pub mod shared;
