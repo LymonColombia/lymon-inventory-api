@@ -164,6 +164,8 @@ async fn create(
 
 ## 5. Order of work
 
+**Step 2 is done** (categories and suppliers). `GET /v1/suppliers/{id}/items` moved to step 3, since it returns items. Field validation now answers `VALIDATION_ERROR`, and business rules `DOMAIN_RULE_VIOLATION` (`DomainError::Invalid` vs `Rule`).
+
 **Step 1 is done.** Two pieces moved to step 4, where they are first needed: resolving a `Scope` to location ids (the type and the token parsing are in place) and the service-key login. The client IP is not yet recorded in `audit_log`. Unknown routes answer 404 `ROUTE_NOT_FOUND` in the error shape.
 
 Each step ends with `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`, including HTTP tests for its endpoints.

@@ -73,3 +73,23 @@ async fn a_rolled_back_change_leaves_no_audit_row(pool: PgPool) {
         .unwrap();
     assert_eq!(count, 0);
 }
+
+#[test]
+fn changes_keep_only_the_fields_that_differ() {
+    let before = json!({"name": "Bar", "description": "Drinks", "city": "X"});
+    let after = json!({"name": "Minibar", "description": "Drinks", "city": null});
+    assert_eq!(
+        audit::changes(&before, &after),
+        Some((
+            json!({"name": "Bar", "city": "X"}),
+            json!({"name": "Minibar", "city": null})
+        ))
+    );
+    assert_eq!(audit::changes(&before, &before), None);
+}
+
+#[test]
+fn a_snapshot_leaves_out_timestamps() {
+    let entity = json!({"name": "Bar", "createdAt": "t1", "updatedAt": "t2"});
+    assert_eq!(audit::snapshot(&entity), json!({"name": "Bar"}));
+}

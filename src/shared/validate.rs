@@ -8,10 +8,10 @@ use super::error::DomainError;
 pub fn required(value: &str, field: &str, max: usize) -> Result<String, DomainError> {
     let value = value.trim();
     if value.is_empty() {
-        return Err(DomainError::rule(format!("{field} is required")));
+        return Err(DomainError::invalid(format!("{field} is required")));
     }
     if value.chars().count() > max {
-        return Err(DomainError::rule(format!(
+        return Err(DomainError::invalid(format!(
             "{field} is longer than {max} characters"
         )));
     }
@@ -38,7 +38,9 @@ pub fn quantity(value: Decimal, field: &str) -> Result<Decimal, DomainError> {
 /// A quantity that must move something: more than zero.
 pub fn positive_quantity(value: Decimal, field: &str) -> Result<Decimal, DomainError> {
     if value <= Decimal::ZERO {
-        return Err(DomainError::rule(format!("{field} must be greater than 0")));
+        return Err(DomainError::invalid(format!(
+            "{field} must be greater than 0"
+        )));
     }
     quantity(value, field)
 }
@@ -56,15 +58,15 @@ fn number(
     limit: Decimal,
 ) -> Result<Decimal, DomainError> {
     if value < Decimal::ZERO {
-        return Err(DomainError::rule(format!("{field} cannot be negative")));
+        return Err(DomainError::invalid(format!("{field} cannot be negative")));
     }
     if value.normalize().scale() > decimals {
-        return Err(DomainError::rule(format!(
+        return Err(DomainError::invalid(format!(
             "{field} allows at most {decimals} decimals"
         )));
     }
     if value >= limit {
-        return Err(DomainError::rule(format!("{field} is too large")));
+        return Err(DomainError::invalid(format!("{field} is too large")));
     }
     Ok(value)
 }

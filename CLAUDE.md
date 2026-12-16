@@ -60,8 +60,15 @@ per entity:
   When an existing enum starts to meet one, move it out in the same change.
   Enums stored as text use the `text_enum!` macro from `shared/text_enum.rs`.
 - **Ids.** One newtype per table via `id_type!` in `shared/ids.rs`.
-- **Errors.** Model rules return `Result<_, DomainError>`
-  (`shared/error.rs`); use `DomainError::rule("...")` for a broken rule.
+- **Errors.** Model rules return `Result<_, DomainError>` (`shared/error.rs`).
+  Use `DomainError::invalid("...")` for a bad field (missing, too long, malformed:
+  answers 400 `VALIDATION_ERROR`) and `DomainError::rule("...")` for a broken
+  business rule (400 `DOMAIN_RULE_VIOLATION`). Not-found codes are per entity,
+  e.g. `CATEGORY_NOT_FOUND`.
+- **Audit.** Every write records one row with `shared::audit::record` in its
+  transaction. Updates store only what changed: `audit::changes(&snapshot(&before),
+  &snapshot(&after))`, and nothing when nothing changed. Deletes are soft
+  (`deleted_at`), and repos never return deleted rows.
 - **DTOs.** JSON is camelCase. PATCH bodies use `double_option` / `patched`
   from `shared/dto.rs` to tell a missing field from `null`.
 - **Handlers** (`routes/`). Take `Principal` and check

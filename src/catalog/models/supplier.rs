@@ -38,7 +38,7 @@ impl SupplierInput {
         let contact_email =
             validate::required(&self.contact_email.to_lowercase(), "Contact email", 254)?;
         if !is_email(&contact_email) {
-            return Err(DomainError::rule("Contact email is not valid"));
+            return Err(DomainError::invalid("Contact email is not valid"));
         }
         Ok(Self {
             name: validate::required(&self.name, "Name", 120)?,

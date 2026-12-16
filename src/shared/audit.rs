@@ -1,7 +1,8 @@
 //! One `audit_log` row per change to the catalog, locations, targets or counts,
 //! written in the same transaction as the change.
 
-use serde_json::Value;
+use serde::Serialize;
+use serde_json::{Map, Value};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -53,4 +54,36 @@ pub async fn record(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// Fields left out of an audit diff: they change on every write.
+const IGNORED: [&str; 2] = ["createdAt", "updatedAt"];
+
+/// A snapshot for `before` or `after`: the entity as its API response shows it.
+pub fn snapshot(entity: &impl Serialize) -> Value {
+    let mut value = serde_json::to_value(entity).unwrap_or(Value::Null);
+    if let Value::Object(fields) = &mut value {
+        for name in IGNORED {
+            fields.remove(name);
+        }
+    }
+    value
+}
+
+/// The fields that differ between two snapshots, as `(before, after)` with
+/// only those fields, or `None` when nothing changed.
+pub fn changes(before: &Value, after: &Value) -> Option<(Value, Value)> {
+    let (Value::Object(old), Value::Object(new)) = (before, after) else {
+        return (before != after).then(|| (before.clone(), after.clone()));
+    };
+    let mut was = Map::new();
+    let mut now = Map::new();
+    for (name, value) in new {
+        let previous = old.get(name).unwrap_or(&Value::Null);
+        if previous != value {
+            was.insert(name.clone(), previous.clone());
+            now.insert(name.clone(), value.clone());
+        }
+    }
+    (!now.is_empty()).then_some((Value::Object(was), Value::Object(now)))
 }

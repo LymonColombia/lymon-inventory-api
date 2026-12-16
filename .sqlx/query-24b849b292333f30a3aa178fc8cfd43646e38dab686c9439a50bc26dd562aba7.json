@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM suppliers\n         WHERE tenant_id = $1 AND deleted_at IS NULL\n           AND ($2::text IS NULL\n                OR strpos(lower(name), lower($2)) > 0\n                OR strpos(nit, upper($2)) > 0)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "24b849b292333f30a3aa178fc8cfd43646e38dab686c9439a50bc26dd562aba7"
+}
