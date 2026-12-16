@@ -73,3 +73,23 @@ async fn good_input_passes() {
     let reply = send(app(), json_post("{\"name\": \"Agua\"}")).await;
     assert_eq!(reply.status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_body_that_is_too_large_or_not_json_keeps_its_status() {
+    // Axum's default body limit is 2 MB.
+    let big = format!("{{\"name\": \"{}\"}}", "a".repeat(3 * 1024 * 1024));
+    let too_large = Request::post("/things")
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(big))
+        .unwrap();
+    let reply = send(app(), too_large).await;
+    assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(reply.body["code"], "PAYLOAD_TOO_LARGE");
+
+    let no_type = Request::post("/things")
+        .body(Body::from("{\"name\": \"Agua\"}"))
+        .unwrap();
+    let reply = send(app(), no_type).await;
+    assert_eq!(reply.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(reply.body["code"], "UNSUPPORTED_MEDIA_TYPE");
+}

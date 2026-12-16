@@ -40,6 +40,12 @@ pub enum AppError {
         message: String,
         details: Option<Value>,
     },
+    /// The body is larger than allowed.
+    #[error("{0}")]
+    PayloadTooLarge(String),
+    /// The body isn't sent as `application/json`.
+    #[error("{0}")]
+    UnsupportedMediaType(String),
     #[error(transparent)]
     Domain(#[from] DomainError),
     /// The row is missing, belongs to another tenant, or is outside the
@@ -95,6 +101,8 @@ impl AppError {
             Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::Validation { .. } | Self::Domain(_) => StatusCode::BAD_REQUEST,
+            Self::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::UnsupportedMediaType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::NotFound { .. } => StatusCode::NOT_FOUND,
             Self::Conflict { .. } | Self::InsufficientStock { .. } => StatusCode::CONFLICT,
             Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
@@ -109,6 +117,8 @@ impl AppError {
             Self::Validation { .. } | Self::Domain(DomainError::UnknownValue { .. }) => {
                 "VALIDATION_ERROR"
             }
+            Self::PayloadTooLarge(_) => "PAYLOAD_TOO_LARGE",
+            Self::UnsupportedMediaType(_) => "UNSUPPORTED_MEDIA_TYPE",
             Self::Domain(_) => "DOMAIN_RULE_VIOLATION",
             Self::NotFound { code, .. } | Self::Conflict { code, .. } => code,
             Self::InsufficientStock { .. } => "INSUFFICIENT_STOCK",
@@ -203,6 +213,10 @@ fn unique_conflict(constraint: &str) -> (&'static str, &'static str) {
         "stock_counts_one_open_per_location" => (
             "COUNT_ALREADY_OPEN",
             "This location already has an open count",
+        ),
+        "stock_counts_operation_key" => (
+            "COUNT_OPERATION_TAKEN",
+            "This operation already belongs to a count",
         ),
         _ => ("CONFLICT", "The row already exists"),
     }

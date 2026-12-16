@@ -1,12 +1,16 @@
 //! Axum's `Json`, `Query` and `Path`, with their rejections turned into
-//! [`AppError::Validation`], so bad input answers 400 `VALIDATION_ERROR` in the
-//! API's error shape instead of Axum's plain text.
+//! [`AppError`], so bad input answers in the API's error shape instead of
+//! Axum's plain text: 400 `VALIDATION_ERROR`, or 413 and 415 for a body that is
+//! too large or not JSON.
 //!
 //! Handlers import these instead of the ones in `axum::extract`.
 
-use axum::extract::{
-    FromRequest, FromRequestParts,
-    rejection::{JsonRejection, PathRejection, QueryRejection},
+use axum::{
+    extract::{
+        FromRequest, FromRequestParts,
+        rejection::{JsonRejection, PathRejection, QueryRejection},
+    },
+    http::StatusCode,
 };
 
 use super::error::AppError;
@@ -23,9 +27,17 @@ pub struct Query<T>(pub T);
 #[from_request(via(axum::extract::Path), rejection(AppError))]
 pub struct Path<T>(pub T);
 
+/// Bad JSON is 400 `VALIDATION_ERROR`, but a body that is too large keeps its
+/// 413 and a missing or wrong `Content-Type` its 415.
 impl From<JsonRejection> for AppError {
     fn from(rejection: JsonRejection) -> Self {
-        AppError::validation(rejection.body_text())
+        match rejection.status() {
+            StatusCode::PAYLOAD_TOO_LARGE => AppError::PayloadTooLarge(rejection.body_text()),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE => {
+                AppError::UnsupportedMediaType(rejection.body_text())
+            }
+            _ => AppError::validation(rejection.body_text()),
+        }
     }
 }
 

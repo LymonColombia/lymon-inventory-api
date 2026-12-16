@@ -87,6 +87,11 @@ impl Principal {
         // and this API run on synced clocks, and a removed role must stop
         // working when the token LyHost issued for it ends.
         validation.leeway = 0;
+        // LyHost issues tokens for its own API and this one alike, with no
+        // `aud`. The library would reject any token that has one when no
+        // audience is configured, so the check is off on purpose; the shared
+        // secret is what ties the token to LyHost.
+        validation.validate_aud = false;
         let claims = decode::<Claims>(token, &key, &validation)
             .map_err(|_| AppError::Unauthorized("Invalid or expired token".into()))?
             .claims;
@@ -96,7 +101,7 @@ impl Principal {
                 "Guest tokens can't use the inventory API".into(),
             ));
         }
-        if claims.exp - claims.iat > MAX_ACCESS_TOKEN_SECONDS {
+        if claims.is_refresh_token() {
             return Err(AppError::Unauthorized(
                 "Refresh tokens can't be used here".into(),
             ));
@@ -176,8 +181,26 @@ struct Claims {
     is_owner: bool,
     #[serde(default)]
     role_assignments: Vec<AssignmentClaim>,
+    /// `access` or `refresh`, once LyHost sends it.
+    typ: Option<String>,
     iat: i64,
     exp: i64,
+}
+
+impl Claims {
+    /// By `typ` when LyHost sends it. Until then, by lifetime: access tokens
+    /// live 15 minutes and refresh tokens 7 days. An overflowing lifetime, from
+    /// extreme timestamps, counts as a refresh token rather than a panic.
+    fn is_refresh_token(&self) -> bool {
+        match self.typ.as_deref() {
+            Some("access") => false,
+            Some(_) => true,
+            None => self
+                .exp
+                .checked_sub(self.iat)
+                .is_none_or(|lifetime| lifetime > MAX_ACCESS_TOKEN_SECONDS),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

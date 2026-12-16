@@ -145,3 +145,44 @@ async fn no_row_is_not_found(pool: PgPool) {
         .unwrap_err();
     assert_eq!(error.status(), StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test]
+async fn an_operation_used_by_two_counts_is_a_named_conflict(pool: PgPool) {
+    let tenant = Uuid::now_v7();
+    let location = Uuid::now_v7();
+    let operation = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO locations (id, tenant_id, kind, name) VALUES ($1, $2, 'SPACE', 'Hab 201')",
+    )
+    .bind(location)
+    .bind(tenant)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO stock_operations (id, tenant_id, type, actor_id, actor_email)
+         VALUES ($1, $2, 'COUNT', $3, 'a@b.co')",
+    )
+    .bind(operation)
+    .bind(tenant)
+    .bind(Uuid::now_v7())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let post_count = || {
+        sqlx::query(
+            "INSERT INTO stock_counts
+                 (id, tenant_id, location_id, status, operation_id, counted_by, posted_at)
+             VALUES ($1, $2, $3, 'POSTED', $4, $5, now())",
+        )
+        .bind(Uuid::now_v7())
+        .bind(tenant)
+        .bind(location)
+        .bind(operation)
+        .bind(Uuid::now_v7())
+        .execute(&pool)
+    };
+    post_count().await.unwrap();
+    let error = AppError::from(post_count().await.unwrap_err());
+    assert_eq!(error.code(), "COUNT_OPERATION_TAKEN");
+}

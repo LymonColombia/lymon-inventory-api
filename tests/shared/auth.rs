@@ -227,3 +227,36 @@ fn an_expired_token_gets_no_grace_period() {
     claims["exp"] = json!(now - 10);
     assert_eq!(unauthorized(principal(&claims)), "Invalid or expired token");
 }
+
+#[test]
+fn a_token_with_an_audience_is_accepted() {
+    let mut claims = staff_claims();
+    claims["aud"] = json!("lyhost");
+    assert!(principal(&claims).is_ok());
+}
+
+#[test]
+fn the_token_type_wins_over_its_lifetime() {
+    let now = Utc::now().timestamp();
+    let mut long_access = staff_claims();
+    long_access["typ"] = json!("access");
+    long_access["exp"] = json!(now + 3600);
+    assert!(principal(&long_access).is_ok());
+
+    let mut short_refresh = staff_claims();
+    short_refresh["typ"] = json!("refresh");
+    assert_eq!(
+        unauthorized(principal(&short_refresh)),
+        "Refresh tokens can't be used here"
+    );
+}
+
+#[test]
+fn extreme_timestamps_are_refused_not_a_panic() {
+    let mut claims = staff_claims();
+    claims["iat"] = json!(i64::MIN);
+    assert_eq!(
+        unauthorized(principal(&claims)),
+        "Refresh tokens can't be used here"
+    );
+}

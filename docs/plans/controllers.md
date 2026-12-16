@@ -64,6 +64,7 @@ The API grants access only through these three permissions; no other LyHost perm
 - Existing custom roles need the permissions added, and users get them in their token at their next login.
 - `INVENTORY_MANAGE` and `INVENTORY_MOVEMENT_CREATE` each include viewing here, so a role doesn't need `INVENTORY_VIEW` next to them, though listing it is harmless.
 - Each permission applies in the scope of the role assignment that carries it (`TENANT`, or `PROPERTY`/`UNIT` with `resourceIds`).
+- Also add `typ: 'access'` or `typ: 'refresh'` to the token payload (`generateAccesToken` / `generateRefreshToken` in `jwt.service.ts`). Until then, the API tells refresh tokens apart by their 7-day lifetime, which would break if access tokens ever lived longer than 16 minutes.
 
 ### 3.1 Catalog (`src/catalog/`, tenant-wide, not scoped)
 
