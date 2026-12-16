@@ -2,11 +2,12 @@
 //! [`Page`](super::pagination::Page) in `data`.
 
 use axum::{
-    Json,
-    http::StatusCode,
+    http::{StatusCode, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
+
+use super::error::AppError;
 
 #[derive(Debug)]
 pub struct ApiResponse<T> {
@@ -52,7 +53,14 @@ impl<T: Serialize> IntoResponse for ApiResponse<T> {
             message: &self.message,
             data: &self.data,
         };
-        (self.status, Json(body)).into_response()
+        // Serialize first, so a failure becomes a 500 in the error shape
+        // instead of a success status with a plain-text body.
+        match serde_json::to_vec(&body) {
+            Ok(bytes) => (self.status, [(CONTENT_TYPE, "application/json")], bytes).into_response(),
+            Err(error) => {
+                AppError::Internal(format!("response did not serialize: {error}")).into_response()
+            }
+        }
     }
 }
 

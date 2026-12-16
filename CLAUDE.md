@@ -17,9 +17,20 @@ cargo sqlx prepare                            # after adding or changing a sqlx:
 SQLX_OFFLINE=true cargo build                 # build without a database, from .sqlx/
 ```
 
-`sqlx::query!` checks SQL against the live schema at build time. Commit the
-`.sqlx/` folder that `cargo sqlx prepare` writes, so builds without a database
-keep working.
+`sqlx::query!` checks SQL against the live schema at build time whenever
+`DATABASE_URL` is set, even if `.sqlx/` exists. So on a fresh database, apply the
+migrations before the first `cargo build`, `cargo run` or `cargo test`:
+
+```bash
+docker compose up -d
+cargo sqlx migrate run                        # creates the tables the queries are checked against
+```
+
+or build without the database: `SQLX_OFFLINE=true cargo run` (the server then
+applies the migrations itself at startup). `#[sqlx::test]` tests create their own
+throwaway databases, but the build that compiles them still needs the migrated
+one. Commit the `.sqlx/` folder that `cargo sqlx prepare` writes, so builds
+without a database keep working.
 
 ## Layout
 

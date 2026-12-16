@@ -58,3 +58,12 @@ async fn no_content_has_no_body() {
     let (status, body) = read(NoContent.into_response()).await;
     assert_eq!((status, body), (StatusCode::NO_CONTENT, Value::Null));
 }
+
+#[tokio::test]
+async fn data_that_cannot_serialize_is_a_500_not_a_success() {
+    // JSON object keys must be strings; a tuple key fails to serialize.
+    let data = std::collections::BTreeMap::from([((1, 2), 3)]);
+    let (status, body) = read(ApiResponse::created(data).into_response()).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body["code"], "INTERNAL_ERROR");
+}

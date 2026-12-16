@@ -58,12 +58,15 @@ impl Config {
             .split(',')
             .map(str::trim)
             .filter(|origin| !origin.is_empty())
-            .map(|origin| match origin.parse::<axum::http::HeaderValue>() {
-                Ok(_) => Ok(origin.to_string()),
-                Err(_) => Err(ConfigError::Invalid {
-                    name: "CORS_ORIGINS",
-                    value: origin.to_string(),
-                }),
+            .map(|origin| {
+                if is_origin(origin) {
+                    Ok(origin.to_string())
+                } else {
+                    Err(ConfigError::Invalid {
+                        name: "CORS_ORIGINS",
+                        value: origin.to_string(),
+                    })
+                }
             })
             .collect::<Result<_, _>>()?;
         Ok(Self {
@@ -74,4 +77,16 @@ impl Config {
             legacy_permissions,
         })
     }
+}
+
+/// A browser origin as it arrives in the `Origin` header, which CORS compares
+/// exactly: `scheme://host[:port]`, with no path, trailing slash or wildcard.
+fn is_origin(value: &str) -> bool {
+    let Some((scheme, host)) = value.split_once("://") else {
+        return false;
+    };
+    matches!(scheme, "http" | "https")
+        && !host.is_empty()
+        && !host.contains(['/', '*', '?', '#', '@'])
+        && value.parse::<axum::http::HeaderValue>().is_ok()
 }

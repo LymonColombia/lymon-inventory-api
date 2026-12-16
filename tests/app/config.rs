@@ -61,6 +61,12 @@ fn a_malformed_value_stops_startup() {
         ("PORT", "eighty"),
         ("LEGACY_PERMISSIONS", "yes"),
         ("CORS_ORIGINS", "http://bad\norigin"),
+        // The browser sends no trailing slash, so this would never match.
+        ("CORS_ORIGINS", "https://app.lymon.co/"),
+        // A wildcard can't be part of an origin list.
+        ("CORS_ORIGINS", "*"),
+        ("CORS_ORIGINS", "app.lymon.co"),
+        ("CORS_ORIGINS", "ftp://app.lymon.co"),
     ] {
         let mut vars = REQUIRED.to_vec();
         vars.push((name, value));
@@ -69,4 +75,11 @@ fn a_malformed_value_stops_startup() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn accepts_an_origin_with_a_port() {
+    let mut vars = REQUIRED.to_vec();
+    vars.push(("CORS_ORIGINS", "http://localhost:4200"));
+    assert_eq!(load(&vars).unwrap().cors_origins, ["http://localhost:4200"]);
 }

@@ -212,3 +212,23 @@ async fn the_extractor_reads_a_bearer_token() {
         );
     }
 }
+
+#[tokio::test]
+async fn the_scheme_name_is_case_insensitive() {
+    let token = sign(&staff_claims());
+    for scheme in ["bearer", "BEARER", "Bearer"] {
+        assert!(
+            extract(Some(&format!("{scheme} {token}"))).await.is_ok(),
+            "{scheme}"
+        );
+    }
+}
+
+#[test]
+fn an_expired_token_gets_no_grace_period() {
+    let mut claims = staff_claims();
+    let now = Utc::now().timestamp();
+    claims["iat"] = json!(now - 900);
+    claims["exp"] = json!(now - 10);
+    assert_eq!(unauthorized(principal(&claims)), "Invalid or expired token");
+}

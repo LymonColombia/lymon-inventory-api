@@ -82,7 +82,12 @@ impl Principal {
     /// Verifies a LyHost access token and reads the caller from it.
     pub fn from_token(token: &str, config: &Config) -> Result<Self, AppError> {
         let key = DecodingKey::from_secret(config.jwt_secret.as_bytes());
-        let claims = decode::<Claims>(token, &key, &Validation::new(Algorithm::HS256))
+        let mut validation = Validation::new(Algorithm::HS256);
+        // An expired token is rejected at `exp`, with no grace period: LyHost
+        // and this API run on synced clocks, and a removed role must stop
+        // working when the token LyHost issued for it ends.
+        validation.leeway = 0;
+        let claims = decode::<Claims>(token, &key, &validation)
             .map_err(|_| AppError::Unauthorized("Invalid or expired token".into()))?
             .claims;
 
@@ -144,12 +149,15 @@ impl FromRequestParts<AppState> for Principal {
     }
 }
 
+/// The token of `Authorization: Bearer <token>`. The scheme name is
+/// case-insensitive (RFC 9110); the token is kept as sent.
 fn bearer_token(headers: &HeaderMap) -> Result<&str, AppError> {
     headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .map(str::trim)
+        .and_then(|value| value.trim().split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .map(|(_, token)| token.trim())
         .filter(|token| !token.is_empty())
         .ok_or_else(|| AppError::Unauthorized("Missing bearer token".into()))
 }
