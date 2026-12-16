@@ -361,7 +361,7 @@ flowchart LR
     end
 
     subgraph ST["stock/"]
-        R["routes/operation.rs<br/>post_operation handler<br/>ValidJson of PostOperationRequest<br/>Idempotency-Key header<br/>checks INVENTORY_EDIT"]
+        R["routes/operation.rs<br/>post_operation handler<br/>ValidJson of PostOperationRequest<br/>Idempotency-Key header<br/>checks INVENTORY_MOVEMENT_CREATE"]
         SV["services/operation.rs<br/>post_operation()"]
         M["models/operation.rs<br/>Operation::validate()<br/>direction per type,<br/>sellable and kind rules"]
         RP["repos/operation.rs<br/>post_operation(tx)<br/>conditional UPDATE,<br/>ON CONFLICT upsert,<br/>INSERT movements"]
@@ -393,7 +393,7 @@ flowchart LR
 
 | Check | Where | Example |
 |---|---|---|
-| Token, permission, tenant | `shared/auth.rs` | 401 on a refresh token, 403 without `INVENTORY_EDIT` |
+| Token, permission, tenant | `shared/auth.rs` | 401 on a refresh token, 403 without `INVENTORY_MANAGE` |
 | Request shape | `models/*_dto.rs` (`serde`) | `quantity` missing, bad UUID, unknown `kind` |
 | Scope | `shared/scope.rs`, called by the service or handler | staff of Hotel Sol posting to a room of another hotel → 404 |
 | Business rules | `models/`, pure functions | SALE of a non-sellable item → 400 |
@@ -758,7 +758,7 @@ sequenceDiagram
     participant DB as Postgres
 
     FE->>API: POST /v1/operations<br/>Bearer JWT, Idempotency-Key: k1<br/>{type: TRANSFER, lines: [<br/>{itemId: toalla, quantity: 20, from: bodega, to: hab201},<br/>{itemId: agua, quantity: 10, from: bodega, to: hab201}]}
-    API->>API: verify JWT, tenantId, userId, email<br/>check INVENTORY_EDIT<br/>bodega and hab201 inside the user's scope
+    API->>API: verify JWT, tenantId, userId, email<br/>check INVENTORY_MOVEMENT_CREATE<br/>bodega and hab201 inside the user's scope
     API->>DB: BEGIN
     API->>DB: SELECT id FROM stock_operations<br/>WHERE tenant_id = t AND idempotency_key = 'k1'
     DB-->>API: none, first time

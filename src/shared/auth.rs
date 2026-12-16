@@ -24,34 +24,36 @@ const MAX_ACCESS_TOKEN_SECONDS: i64 = 15 * 60 + 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Permission {
-    /// Read the catalog, stock, operations and counts.
+    /// Read the catalog, stock, history, counts and alerts.
     View,
-    /// Change the catalog and locations, and post operations.
-    Edit,
-    /// Housekeeping: counts and restock.
-    Count,
+    /// Set up the inventory: items, categories, suppliers, locations, target
+    /// quantities and stock templates, including deletes.
+    Manage,
+    /// Move stock: post operations (receipts, transfers, adjustments, sales,
+    /// internal use), restock rooms and run counts.
+    Move,
 }
 
 impl Permission {
     pub fn as_str(self) -> &'static str {
         match self {
             Permission::View => "INVENTORY_VIEW",
-            Permission::Edit => "INVENTORY_EDIT",
-            Permission::Count => "INVENTORY_COUNT",
+            Permission::Manage => "INVENTORY_MANAGE",
+            Permission::Move => "INVENTORY_MOVEMENT_CREATE",
         }
     }
 
-    /// The permissions a LyHost permission name grants. `INVENTORY_EDIT` and
-    /// `INVENTORY_COUNT` include viewing. With `legacy`, `PROPERTY_VIEW` and
-    /// `PROPERTY_EDIT` stand in until LyHost seeds the `INVENTORY_*` ones.
+    /// The permissions a LyHost permission name grants. `INVENTORY_MANAGE` and
+    /// `INVENTORY_MOVEMENT_CREATE` include viewing. With `legacy`, `PROPERTY_VIEW`
+    /// and `PROPERTY_EDIT` stand in until LyHost seeds the `INVENTORY_*` ones.
     fn from_lyhost(name: &str, legacy: bool) -> &'static [Permission] {
         use Permission::*;
         match name {
             "INVENTORY_VIEW" => &[View],
-            "INVENTORY_EDIT" => &[Edit, View],
-            "INVENTORY_COUNT" => &[Count, View],
+            "INVENTORY_MANAGE" => &[Manage, View],
+            "INVENTORY_MOVEMENT_CREATE" => &[Move, View],
             "PROPERTY_VIEW" if legacy => &[View],
-            "PROPERTY_EDIT" if legacy => &[Edit, Count, View],
+            "PROPERTY_EDIT" if legacy => &[Manage, Move, View],
             _ => &[],
         }
     }
@@ -109,7 +111,7 @@ impl Principal {
 
         let mut grants: HashMap<Permission, Scope> = HashMap::new();
         if claims.is_owner {
-            for permission in [Permission::View, Permission::Edit, Permission::Count] {
+            for permission in [Permission::View, Permission::Manage, Permission::Move] {
                 grants.insert(permission, Scope::Tenant);
             }
         }

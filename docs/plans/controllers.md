@@ -31,7 +31,7 @@ Every handler depends on these, so they come first, in one step.
 | `shared/error.rs` | `AppError`: `Unauthorized`, `Forbidden`, `Validation`, `Domain(DomainError)`, `NotFound(code)`, `Conflict(code)`, `InsufficientStock { line }`, `Internal`. `IntoResponse` writes `{statusCode, code, message, details?}`. `From<sqlx::Error>` maps unique violations (`23505`) to 409 with a code chosen by constraint name, `RowNotFound` to 404, and everything else to 500 without leaking SQL. |
 | `shared/extract.rs` (new) | `Json`, `Query` and `Path` wrappers whose rejection is `AppError::Validation`, so a bad UUID or a missing field answers 400 `VALIDATION_ERROR` in our shape, not Axum's plain text. |
 | `shared/response.rs` | `ApiResponse<T> { message, data }` with `ok(data)`, `created(data)` (201) and `no_content()`. Lists return `ApiResponse<Page<T>>`. |
-| `shared/auth.rs` | `Principal` extractor. Either a LyHost access JWT (HS256, `exp` checked; guest and refresh tokens rejected) or the service key (`X-Service-Key` with `X-Tenant-Id`, `X-Actor-Id`, `X-Actor-Email`). Gives `tenant_id`, `actor`, `permissions`, and the raw scope. `principal.require(Permission::Edit)?` returns 403. |
+| `shared/auth.rs` | `Principal` extractor. Either a LyHost access JWT (HS256, `exp` checked; guest and refresh tokens rejected) or the service key (`X-Service-Key` with `X-Tenant-Id`, `X-Actor-Id`, `X-Actor-Email`). Gives `tenant_id`, `actor`, `permissions`, and the raw scope. `principal.require(Permission::Manage)?` returns 403. |
 | `shared/scope.rs` | Turns the principal's scope into the set of allowed location ids (recursive query over `locations`). Owners and TENANT scope see everything. `scope.check(location_id)?` returns 404 outside it. |
 | `shared/audit.rs` | `audit::record(tx, principal, action, entity, before, after)`: one `audit_log` row in the caller's transaction. |
 | `GET /health`, `GET /ready` | Liveness, and readiness with a `SELECT 1`. No auth. |
@@ -41,67 +41,79 @@ Every handler depends on these, so they come first, in one step.
 
 ## 3. Endpoints
 
-Permissions: **V** = `INVENTORY_VIEW`, **E** = `INVENTORY_EDIT`, **C** = `INVENTORY_COUNT`, **S** = service key. Owners have all of them. "Scoped" means a location outside the user's scope answers 404.
+Permissions: **View** = `INVENTORY_VIEW`, **Manage** = `INVENTORY_MANAGE`, **Move** = `INVENTORY_MOVEMENT_CREATE`, **S** = service key. `Manage` and `Move` include `View`, and owners hold all three tenant-wide. "Scoped" means a location outside the user's scope answers 404.
+
+### Permissions in LyHost
+
+LyHost seeds the three permissions in `lymon-backend` (`src/domain/role/value-objects/permission.vo.ts`), following its `DOMAIN_ACTION` names:
+
+| Permission | Allows | Role presets |
+| --- | --- | --- |
+| `INVENTORY_VIEW` | every read | ADMIN, STAFF |
+| `INVENTORY_MANAGE` | setup: catalog, locations, targets, templates, deletes | ADMIN |
+| `INVENTORY_MOVEMENT_CREATE` | moving stock: operations, restock, counts | ADMIN, STAFF |
+
+Owners get all three through `ALL_PERMISSIONS`. Until LyHost ships them, `LEGACY_PERMISSIONS=true` maps `PROPERTY_VIEW` to view and `PROPERTY_EDIT` to manage and move.
 
 ### 3.1 Catalog (`src/catalog/`, tenant-wide, not scoped)
 
 | Method and path | Perm | Request → response | Notes |
 | --- | --- | --- | --- |
-| `GET /v1/categories` | V | `ListCategoriesQuery` + `PageParams` → `Page<CategoryResponse>` | |
-| `POST /v1/categories` | E | `CreateCategoryRequest` → 201 `CategoryResponse` | 409 `CATEGORY_NAME_TAKEN`; audit |
-| `PATCH /v1/categories/{id}` | E | `UpdateCategoryRequest` → `CategoryResponse` | audit |
-| `DELETE /v1/categories/{id}` | E | → 204 | 409 `CATEGORY_HAS_ITEMS`; soft delete; audit |
-| `GET /v1/suppliers` | V | `ListSuppliersQuery` + `PageParams` → `Page<SupplierResponse>` | |
-| `POST /v1/suppliers` | E | `CreateSupplierRequest` → 201 `SupplierResponse` | 409 `SUPPLIER_NIT_TAKEN`; audit |
-| `GET /v1/suppliers/{id}` | V | → `SupplierResponse` | |
-| `PATCH /v1/suppliers/{id}` | E | `UpdateSupplierRequest` → `SupplierResponse` | audit |
-| `DELETE /v1/suppliers/{id}` | E | `DeleteSupplierQuery` → 204 | 409 `SUPPLIER_HAS_ITEMS` unless `unassignItems=true`; audit |
-| `GET /v1/suppliers/{id}/items` | V | `PageParams` → `Page<ItemResponse>` | |
-| `GET /v1/items` | V | `ListItemsQuery` + `PageParams` → `Page<ItemResponse>` | `q` on name, SKU, barcode; `lowStock` uses the tenant total |
-| `POST /v1/items` | E | `CreateItemRequest` → 201 `ItemResponse` | category and supplier must be in the tenant (404); 409 `ITEM_SKU_TAKEN`, `ITEM_BARCODE_TAKEN`; audit |
-| `GET /v1/items/{id}` | V | → `ItemResponse` | with `totalStock`, `lowStock` |
-| `PATCH /v1/items/{id}` | E | `UpdateItemRequest` → `ItemResponse` | audit |
-| `DELETE /v1/items/{id}` | E | → 204 | 409 `ITEM_HAS_STOCK` while the total is above 0; audit |
-| `GET /v1/items/{id}/stock` | V | `PageParams` → `Page<StockLevelResponse>` | only locations in scope |
+| `GET /v1/categories` | View | `ListCategoriesQuery` + `PageParams` → `Page<CategoryResponse>` | |
+| `POST /v1/categories` | Manage | `CreateCategoryRequest` → 201 `CategoryResponse` | 409 `CATEGORY_NAME_TAKEN`; audit |
+| `PATCH /v1/categories/{id}` | Manage | `UpdateCategoryRequest` → `CategoryResponse` | audit |
+| `DELETE /v1/categories/{id}` | Manage | → 204 | 409 `CATEGORY_HAS_ITEMS`; soft delete; audit |
+| `GET /v1/suppliers` | View | `ListSuppliersQuery` + `PageParams` → `Page<SupplierResponse>` | |
+| `POST /v1/suppliers` | Manage | `CreateSupplierRequest` → 201 `SupplierResponse` | 409 `SUPPLIER_NIT_TAKEN`; audit |
+| `GET /v1/suppliers/{id}` | View | → `SupplierResponse` | |
+| `PATCH /v1/suppliers/{id}` | Manage | `UpdateSupplierRequest` → `SupplierResponse` | audit |
+| `DELETE /v1/suppliers/{id}` | Manage | `DeleteSupplierQuery` → 204 | 409 `SUPPLIER_HAS_ITEMS` unless `unassignItems=true`; audit |
+| `GET /v1/suppliers/{id}/items` | View | `PageParams` → `Page<ItemResponse>` | |
+| `GET /v1/items` | View | `ListItemsQuery` + `PageParams` → `Page<ItemResponse>` | `q` on name, SKU, barcode; `lowStock` uses the tenant total |
+| `POST /v1/items` | Manage | `CreateItemRequest` → 201 `ItemResponse` | category and supplier must be in the tenant (404); 409 `ITEM_SKU_TAKEN`, `ITEM_BARCODE_TAKEN`; audit |
+| `GET /v1/items/{id}` | View | → `ItemResponse` | with `totalStock`, `lowStock` |
+| `PATCH /v1/items/{id}` | Manage | `UpdateItemRequest` → `ItemResponse` | audit |
+| `DELETE /v1/items/{id}` | Manage | → 204 | 409 `ITEM_HAS_STOCK` while the total is above 0; audit |
+| `GET /v1/items/{id}/stock` | View | `PageParams` → `Page<StockLevelResponse>` | only locations in scope |
 
 ### 3.2 Locations (`src/locations/`, scoped)
 
 | Method and path | Perm | Request → response | Notes |
 | --- | --- | --- | --- |
-| `GET /v1/locations` | V | `ListLocationsQuery` + `PageParams` → `Page<LocationResponse>`, or `Vec<LocationTreeNode>` with `tree=true` | |
-| `POST /v1/locations` | E | `CreateLocationRequest` → 201 `LocationResponse` | parent in scope; no cycles; audit |
-| `GET /v1/locations/{id}` | V | → `LocationResponse` | |
-| `PATCH /v1/locations/{id}` | E | `UpdateLocationRequest` → `LocationResponse` | moving under its own subtree → 400; audit |
-| `DELETE /v1/locations/{id}` | E | → 204 | 409 `LOCATION_HAS_STOCK`, `LOCATION_HAS_CHILDREN`; audit |
-| `PUT /v1/locations/by-ref/{source}/{type}/{externalId}` | S or E | `UpsertLocationByRefRequest` → `LocationResponse` (201 on insert, 200 on update) | `parentRef` resolved in the tenant; upsert on the external ref |
-| `GET /v1/locations/{id}/stock` | V | `LocationStockQuery` + `PageParams` → `Page<StockLevelResponse>` | `includeDescendants` sums the subtree |
-| `PUT /v1/locations/{id}/targets` | E | `SetTargetsRequest` → `Vec<StockLevelResponse>` | upserts targets and thresholds, never `quantity`; audit |
-| `GET /v1/stock-templates` | V | `PageParams` → `Page<StockTemplateResponse>` | |
-| `POST /v1/stock-templates` | E | `CreateStockTemplateRequest` → 201 `StockTemplateResponse` | audit |
-| `POST /v1/stock-templates/{id}/apply` | E | `ApplyStockTemplateRequest` → `Vec<StockLevelResponse>` | every location in scope; audit |
+| `GET /v1/locations` | View | `ListLocationsQuery` + `PageParams` → `Page<LocationResponse>`, or `Vec<LocationTreeNode>` with `tree=true` | |
+| `POST /v1/locations` | Manage | `CreateLocationRequest` → 201 `LocationResponse` | parent in scope; no cycles; audit |
+| `GET /v1/locations/{id}` | View | → `LocationResponse` | |
+| `PATCH /v1/locations/{id}` | Manage | `UpdateLocationRequest` → `LocationResponse` | moving under its own subtree → 400; audit |
+| `DELETE /v1/locations/{id}` | Manage | → 204 | 409 `LOCATION_HAS_STOCK`, `LOCATION_HAS_CHILDREN`; audit |
+| `PUT /v1/locations/by-ref/{source}/{type}/{externalId}` | S or Manage | `UpsertLocationByRefRequest` → `LocationResponse` (201 on insert, 200 on update) | `parentRef` resolved in the tenant; upsert on the external ref |
+| `GET /v1/locations/{id}/stock` | View | `LocationStockQuery` + `PageParams` → `Page<StockLevelResponse>` | `includeDescendants` sums the subtree |
+| `PUT /v1/locations/{id}/targets` | Manage | `SetTargetsRequest` → `Vec<StockLevelResponse>` | upserts targets and thresholds, never `quantity`; audit |
+| `GET /v1/stock-templates` | View | `PageParams` → `Page<StockTemplateResponse>` | |
+| `POST /v1/stock-templates` | Manage | `CreateStockTemplateRequest` → 201 `StockTemplateResponse` | audit |
+| `POST /v1/stock-templates/{id}/apply` | Manage | `ApplyStockTemplateRequest` → `Vec<StockLevelResponse>` | every location in scope; audit |
 
 ### 3.3 Stock (`src/stock/`, scoped)
 
 | Method and path | Perm | Request → response | Notes |
 | --- | --- | --- | --- |
-| `POST /v1/operations` | E, or S for SALE | `PostOperationRequest` + `Idempotency-Key` → 201 `OperationResponse` with balances | the core transaction (§6.2 of the data-model doc); 409 `INSUFFICIENT_STOCK` with the line; a repeated key returns the first operation with 200 |
-| `GET /v1/operations` | V | `ListOperationsQuery` + `PageParams` → `Page<OperationResponse>` | only operations touching locations in scope |
-| `GET /v1/operations/{id}` | V | → `OperationResponse` | |
-| `GET /v1/movements` | V | `ListMovementsQuery` + `PageParams` → `Page<MovementResponse>` | |
-| `GET /v1/locations/{id}/restock-preview` | C | → `RestockPreviewResponse` | nothing is written |
-| `POST /v1/locations/{id}/restock` | C | `RestockRequest` + `Idempotency-Key` → `RestockResponse` | one RESTOCK operation with what can move, plus what's missing |
-| `GET /v1/alerts/low-stock` | V | `LowStockQuery` + `PageParams` → `Page<StockLevelResponse>` | per-location thresholds |
+| `POST /v1/operations` | Move, or S for SALE | `PostOperationRequest` + `Idempotency-Key` → 201 `OperationResponse` with balances | the core transaction (§6.2 of the data-model doc); 409 `INSUFFICIENT_STOCK` with the line; a repeated key returns the first operation with 200 |
+| `GET /v1/operations` | View | `ListOperationsQuery` + `PageParams` → `Page<OperationResponse>` | only operations touching locations in scope |
+| `GET /v1/operations/{id}` | View | → `OperationResponse` | |
+| `GET /v1/movements` | View | `ListMovementsQuery` + `PageParams` → `Page<MovementResponse>` | |
+| `GET /v1/locations/{id}/restock-preview` | View | → `RestockPreviewResponse` | nothing is written |
+| `POST /v1/locations/{id}/restock` | Move | `RestockRequest` + `Idempotency-Key` → `RestockResponse` | one RESTOCK operation with what can move, plus what's missing |
+| `GET /v1/alerts/low-stock` | View | `LowStockQuery` + `PageParams` → `Page<StockLevelResponse>` | per-location thresholds |
 
 ### 3.4 Counts (`src/counts/`, scoped)
 
 | Method and path | Perm | Request → response | Notes |
 | --- | --- | --- | --- |
-| `POST /v1/counts` | C | `OpenCountRequest` → 201 `CountResponse` | 409 `COUNT_ALREADY_OPEN` for the location |
-| `GET /v1/counts` | V | `ListCountsQuery` + `PageParams` → `Page<CountResponse>` | |
-| `GET /v1/counts/{id}` | V | → `CountResponse` | |
-| `PUT /v1/counts/{id}/lines` | C | `RecordCountLinesRequest` → `CountResponse` | reads `stock_levels` in the same transaction as the update (§6.4) |
-| `POST /v1/counts/{id}/post` | C | → `PostCountResponse` (new: `operationId`, adjustments) | posts the COUNT operation through `stock::repos` in the same transaction |
-| `POST /v1/counts/{id}/cancel` | C | → `CountResponse` | |
+| `POST /v1/counts` | Move | `OpenCountRequest` → 201 `CountResponse` | 409 `COUNT_ALREADY_OPEN` for the location |
+| `GET /v1/counts` | View | `ListCountsQuery` + `PageParams` → `Page<CountResponse>` | |
+| `GET /v1/counts/{id}` | View | → `CountResponse` | |
+| `PUT /v1/counts/{id}/lines` | Move | `RecordCountLinesRequest` → `CountResponse` | reads `stock_levels` in the same transaction as the update (§6.4) |
+| `POST /v1/counts/{id}/post` | Move | → `PostCountResponse` (new: `operationId`, adjustments) | posts the COUNT operation through `stock::repos` in the same transaction |
+| `POST /v1/counts/{id}/cancel` | Move | → `CountResponse` | |
 
 **Total: 42 endpoints**: 16 catalog, 11 locations, 7 stock, 6 counts, 2 health. `GET /docs` is added once OpenAPI lands.
 
@@ -130,7 +142,7 @@ async fn create(
     principal: Principal,
     Json(body): Json<CreateCategoryRequest>,
 ) -> Result<ApiResponse<CategoryResponse>, AppError> {
-    principal.require(Permission::Edit)?;
+    principal.require(Permission::Manage)?;
     let category = services::category::create(&state.pool, &principal, body.into()).await?;
     Ok(ApiResponse::created(category.into()))
 }
@@ -159,5 +171,5 @@ Each step ends with `cargo fmt --check`, `cargo clippy --all-targets -- -D warni
 
 1. **One PR or one per step.** I recommend this branch carry steps 1 and 2 as the first PR, then one PR per step. 42 endpoints in one PR would be too big to review well, by people or by CodeRabbit.
 2. **Service key now or later.** It's only needed for the LyHost backend (location sync, guest SALE). I recommend building the JWT path in step 1 and the service key in step 4, with the by-ref sync.
-3. **Legacy permissions.** Map `PROPERTY_VIEW`/`PROPERTY_EDIT` to `INVENTORY_*` behind `LEGACY_PERMISSIONS` until LyHost seeds the new permissions. Recommended: on by default in development.
+3. **Legacy permissions.** Map `PROPERTY_VIEW` to view and `PROPERTY_EDIT` to manage and move, behind `LEGACY_PERMISSIONS`, until LyHost seeds the new permissions. Recommended: on by default in development.
 4. **OpenAPI timing.** Step 9 as planned, or annotate each handler with `utoipa` as it's written. Doing it as we go avoids a big pass at the end, at the cost of an extra derive on each DTO.

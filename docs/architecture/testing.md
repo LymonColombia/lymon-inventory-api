@@ -54,7 +54,7 @@ connects; it also shows how the API behaves when Postgres is down.
 
 Route tests sign tokens with `common::http::sign(&claims)`. Start from
 `staff_claims()` and add the role assignments the test needs with
-`assignment(&["INVENTORY_EDIT"], json!({"type": "TENANT"}))`.
+`assignment(&["INVENTORY_MANAGE"], json!({"type": "TENANT"}))`.
 
 ## Rules
 

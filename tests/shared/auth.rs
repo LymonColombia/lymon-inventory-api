@@ -54,7 +54,7 @@ fn an_owner_holds_every_permission_tenant_wide() {
     let mut claims = staff_claims();
     claims["isOwner"] = json!(true);
     let owner = principal(&claims).unwrap();
-    for permission in [Permission::View, Permission::Edit, Permission::Count] {
+    for permission in [Permission::View, Permission::Manage, Permission::Move] {
         assert_eq!(owner.require(permission).unwrap(), &Scope::Tenant);
     }
 }
@@ -62,21 +62,21 @@ fn an_owner_holds_every_permission_tenant_wide() {
 #[test]
 fn a_role_grants_its_permissions_in_its_scope() {
     let claims = with_assignments(vec![assignment(
-        &["INVENTORY_EDIT", "RESERVATION_VIEW"],
+        &["INVENTORY_MANAGE", "RESERVATION_VIEW"],
         json!({"type": "PROPERTY", "resourceIds": ["h1"]}),
     )]);
     let staff = principal(&claims).unwrap();
     assert_eq!(
-        staff.require(Permission::Edit).unwrap(),
+        staff.require(Permission::Manage).unwrap(),
         &resources(&["h1"])
     );
-    // Editing includes viewing.
+    // Managing includes viewing.
     assert_eq!(
         staff.require(Permission::View).unwrap(),
         &resources(&["h1"])
     );
     assert!(matches!(
-        staff.require(Permission::Count),
+        staff.require(Permission::Move),
         Err(AppError::Forbidden(_))
     ));
 }
@@ -89,7 +89,7 @@ fn two_roles_add_up() {
             json!({"type": "PROPERTY", "resourceIds": ["h1"]}),
         ),
         assignment(
-            &["INVENTORY_VIEW", "INVENTORY_COUNT"],
+            &["INVENTORY_VIEW", "INVENTORY_MOVEMENT_CREATE"],
             json!({"type": "UNIT", "resourceIds": ["r2"]}),
         ),
     ]);
@@ -99,7 +99,7 @@ fn two_roles_add_up() {
         &resources(&["h1", "r2"])
     );
     assert_eq!(
-        staff.require(Permission::Count).unwrap(),
+        staff.require(Permission::Move).unwrap(),
         &resources(&["r2"])
     );
 }
@@ -136,7 +136,7 @@ fn property_permissions_count_only_in_legacy_mode() {
     let strict = Principal::from_token(&token, &config_with(false)).unwrap();
     assert!(!strict.can(Permission::View));
     let legacy = Principal::from_token(&token, &config_with(true)).unwrap();
-    for permission in [Permission::View, Permission::Edit, Permission::Count] {
+    for permission in [Permission::View, Permission::Manage, Permission::Move] {
         assert!(legacy.can(permission), "{permission:?}");
     }
 }
