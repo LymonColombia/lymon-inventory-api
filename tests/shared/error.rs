@@ -71,6 +71,14 @@ async fn a_line_error_says_which_line() {
 }
 
 #[tokio::test]
+async fn a_bad_field_is_a_validation_error_not_a_rule() {
+    let (status, body) = reply(AppError::Domain(DomainError::invalid("Name is required"))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "VALIDATION_ERROR");
+    assert_eq!(body["message"], "Name is required");
+}
+
+#[tokio::test]
 async fn an_unknown_value_is_a_validation_error() {
     let unknown = DomainError::UnknownValue {
         what: "ItemKind",

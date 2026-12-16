@@ -11,8 +11,12 @@ use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DomainError {
+    /// A business rule, such as "an ASSET cannot be sellable".
     #[error("{0}")]
     Rule(String),
+    /// A field that is missing, too long, or badly formed.
+    #[error("{0}")]
+    Invalid(String),
     /// A rule broken by one line of an operation. `line` starts at 0.
     #[error("line {line}: {message}")]
     Line { line: usize, message: String },
@@ -23,6 +27,10 @@ pub enum DomainError {
 impl DomainError {
     pub fn rule(message: impl Into<String>) -> Self {
         Self::Rule(message.into())
+    }
+
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::Invalid(message.into())
     }
 }
 
@@ -114,7 +122,8 @@ impl AppError {
         match self {
             Self::Unauthorized(_) => "UNAUTHORIZED",
             Self::Forbidden(_) => "FORBIDDEN",
-            Self::Validation { .. } | Self::Domain(DomainError::UnknownValue { .. }) => {
+            Self::Validation { .. }
+            | Self::Domain(DomainError::Invalid(_) | DomainError::UnknownValue { .. }) => {
                 "VALIDATION_ERROR"
             }
             Self::PayloadTooLarge(_) => "PAYLOAD_TOO_LARGE",

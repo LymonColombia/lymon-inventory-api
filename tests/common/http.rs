@@ -132,3 +132,76 @@ pub fn get(uri: &str) -> Request<Body> {
         .body(Body::empty())
         .expect("request builds")
 }
+
+/// Who sends a request in a route test: a signed token and its tenant.
+#[derive(Debug, Clone)]
+pub struct Caller {
+    pub token: String,
+    pub tenant: Uuid,
+}
+
+impl Caller {
+    fn from_claims(claims: Value) -> Self {
+        let tenant = claims["tenantId"]
+            .as_str()
+            .and_then(|id| id.parse().ok())
+            .expect("claims have a tenant");
+        Self {
+            token: sign(&claims),
+            tenant,
+        }
+    }
+
+    /// Another user of the same tenant, with these permissions tenant-wide.
+    pub fn colleague(&self, permissions: &[&str]) -> Caller {
+        let mut claims = staff_claims();
+        claims["tenantId"] = json!(self.tenant);
+        claims["roleAssignments"] = json!([assignment(permissions, json!({"type": "TENANT"}))]);
+        Caller::from_claims(claims)
+    }
+}
+
+/// The owner of a new tenant: every permission.
+pub fn owner() -> Caller {
+    let mut claims = staff_claims();
+    claims["isOwner"] = json!(true);
+    Caller::from_claims(claims)
+}
+
+/// A request with the caller's token, and a JSON body when given.
+pub fn call(method: &str, uri: &str, caller: &Caller, body: Option<Value>) -> Request<Body> {
+    let builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {}", caller.token));
+    match body {
+        Some(body) => builder
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())),
+        None => builder.body(Body::empty()),
+    }
+    .expect("request builds")
+}
+
+/// Inserts an item straight into the table, for tests that only need one to exist.
+pub async fn insert_item(
+    pool: &PgPool,
+    tenant: Uuid,
+    category: &str,
+    supplier: Option<&str>,
+) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO items (id, tenant_id, sku, name, category_id, supplier_id, kind, unit)
+         VALUES ($1, $2, $3, 'Agua', $4::uuid, $5::uuid, 'CONSUMABLE', 'bottle')",
+    )
+    .bind(id)
+    .bind(tenant)
+    .bind(id.to_string())
+    .bind(category)
+    .bind(supplier)
+    .execute(pool)
+    .await
+    .expect("item inserts");
+    id
+}

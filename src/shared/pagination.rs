@@ -26,10 +26,10 @@ impl PageParams {
         let page = self.page.unwrap_or(1);
         let limit = self.limit.unwrap_or(DEFAULT_LIMIT);
         if page < 1 {
-            return Err(DomainError::rule("page must be 1 or more"));
+            return Err(DomainError::invalid("page must be 1 or more"));
         }
         if !(1..=MAX_LIMIT).contains(&limit) {
-            return Err(DomainError::rule(format!(
+            return Err(DomainError::invalid(format!(
                 "limit must be between 1 and {MAX_LIMIT}"
             )));
         }
