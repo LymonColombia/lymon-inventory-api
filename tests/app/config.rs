@@ -67,6 +67,14 @@ fn a_malformed_value_stops_startup() {
         ("CORS_ORIGINS", "*"),
         ("CORS_ORIGINS", "app.lymon.co"),
         ("CORS_ORIGINS", "ftp://app.lymon.co"),
+        // Browsers drop the default port and lowercase the host.
+        ("CORS_ORIGINS", "https://app.lymon.co:443"),
+        ("CORS_ORIGINS", "http://app.lymon.co:80"),
+        ("CORS_ORIGINS", "https://App.Lymon.co"),
+        ("CORS_ORIGINS", "http://localhost:abc"),
+        ("CORS_ORIGINS", "http://localhost:0"),
+        ("CORS_ORIGINS", "http://localhost:070"),
+        ("CORS_ORIGINS", "http://localhost:"),
     ] {
         let mut vars = REQUIRED.to_vec();
         vars.push((name, value));
@@ -78,8 +86,16 @@ fn a_malformed_value_stops_startup() {
 }
 
 #[test]
-fn accepts_an_origin_with_a_port() {
-    let mut vars = REQUIRED.to_vec();
-    vars.push(("CORS_ORIGINS", "http://localhost:4200"));
-    assert_eq!(load(&vars).unwrap().cors_origins, ["http://localhost:4200"]);
+fn accepts_origins_as_browsers_send_them() {
+    for origin in [
+        "http://localhost:4200",
+        "https://app.lymon.co",
+        "https://app.lymon.co:8443",
+        "http://127.0.0.1:8080",
+        "http://[::1]:4200",
+    ] {
+        let mut vars = REQUIRED.to_vec();
+        vars.push(("CORS_ORIGINS", origin));
+        assert_eq!(load(&vars).unwrap().cors_origins, [origin], "{origin}");
+    }
 }

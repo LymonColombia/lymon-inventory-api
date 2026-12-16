@@ -79,14 +79,42 @@ impl Config {
     }
 }
 
-/// A browser origin as it arrives in the `Origin` header, which CORS compares
-/// exactly: `scheme://host[:port]`, with no path, trailing slash or wildcard.
+/// A browser origin exactly as browsers serialize it in the `Origin` header,
+/// which CORS compares byte for byte: `scheme://host[:port]`, lowercase host,
+/// and no default port (`:443` for https, `:80` for http), path, trailing slash
+/// or wildcard. Anything else could never match a request.
 fn is_origin(value: &str) -> bool {
-    let Some((scheme, host)) = value.split_once("://") else {
+    let Some((scheme, authority)) = value.split_once("://") else {
         return false;
     };
-    matches!(scheme, "http" | "https")
-        && !host.is_empty()
-        && !host.contains(['/', '*', '?', '#', '@'])
-        && value.parse::<axum::http::HeaderValue>().is_ok()
+    let default_port = match scheme {
+        "http" => "80",
+        "https" => "443",
+        _ => return false,
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        // An IPv6 host such as `[::1]` has colons of its own.
+        Some((host, port)) if !port.contains(']') => (host, Some(port)),
+        _ => (authority, None),
+    };
+    let host_ok = if let Some(ip) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        !ip.is_empty()
+            && ip
+                .chars()
+                .all(|c| (c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) || c == ':' || c == '.')
+    } else {
+        !host.is_empty()
+            && host
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
+    };
+    let port_ok = match port {
+        None => true,
+        Some(port) => {
+            port != default_port
+                && !port.starts_with('0')
+                && port.parse::<u16>().is_ok_and(|port| port > 0)
+        }
+    };
+    host_ok && port_ok
 }
