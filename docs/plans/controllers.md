@@ -1,0 +1,163 @@
+# Plan: controllers for every inventory endpoint
+
+Branch: `create-the-controllers-for-the-api`.
+
+In this crate the "controllers" are the Axum handlers in each module's `routes/` folder. A handler is thin: it extracts the request, checks the permission, calls a service (writes) or a repo (reads), and wraps the result in the response envelope. So each endpoint needs its handler, the service function behind it, and the repo queries behind that. This plan covers all three, plus the shared foundation they stand on, which doesn't exist yet.
+
+Sources: the DTOs already in `src/*/models/*_dto.rs`, `docs/architecture/data-model-and-flows.md`, and the original API plan.
+
+## 1. Where the code stands
+
+| Piece | State |
+| --- | --- |
+| Models and DTOs for every module | Done (PR 2), with tests |
+| Migrations (7) | Done |
+| `main.rs` | Empty `fn main() {}` |
+| `app.rs`, `config.rs` | Empty files |
+| `shared/auth.rs`, `scope.rs`, `response.rs`, `audit.rs` | Empty files |
+| `shared/error.rs` | `DomainError` only; no `AppError` or HTTP mapping |
+| `shared/pagination.rs` | Done: `PageParams`, `PageRequest`, `Page<T>` |
+| `repos/`, `services/`, `routes/` in every module | Empty files |
+
+## 2. Foundation (before any endpoint)
+
+Every handler depends on these, so they come first, in one step.
+
+| File | What it holds |
+| --- | --- |
+| `config.rs` | `Config` read once from the environment: `DATABASE_URL`, `PORT`, `LYHOST_JWT_SECRET`, `SERVICE_KEY`, `CORS_ORIGINS`, `LEGACY_PERMISSIONS` (maps `PROPERTY_*` to `INVENTORY_*` until LyHost seeds them). Webhook settings come with the outbox step. Fails at startup on a missing value. |
+| `app.rs` | `AppState { pool: PgPool, config: Arc<Config> }` and `router(state) -> Router`, which nests each module's router under `/v1`. Tests build the app through this same function. |
+| `main.rs` | Load `.env`, tracing (JSON in production), `PgPool`, `sqlx::migrate!()`, `tower-http` request-id, trace and CORS layers, serve, graceful shutdown on SIGTERM. |
+| `shared/error.rs` | `AppError`: `Unauthorized`, `Forbidden`, `Validation`, `Domain(DomainError)`, `NotFound(code)`, `Conflict(code)`, `InsufficientStock { line }`, `Internal`. `IntoResponse` writes `{statusCode, code, message, details?}`. `From<sqlx::Error>` maps unique violations (`23505`) to 409 with a code chosen by constraint name, `RowNotFound` to 404, and everything else to 500 without leaking SQL. |
+| `shared/extract.rs` (new) | `Json`, `Query` and `Path` wrappers whose rejection is `AppError::Validation`, so a bad UUID or a missing field answers 400 `VALIDATION_ERROR` in our shape, not Axum's plain text. |
+| `shared/response.rs` | `ApiResponse<T> { message, data }` with `ok(data)`, `created(data)` (201) and `no_content()`. Lists return `ApiResponse<Page<T>>`. |
+| `shared/auth.rs` | `Principal` extractor. Either a LyHost access JWT (HS256, `exp` checked; guest and refresh tokens rejected) or the service key (`X-Service-Key` with `X-Tenant-Id`, `X-Actor-Id`, `X-Actor-Email`). Gives `tenant_id`, `actor`, `permissions`, and the raw scope. `principal.require(Permission::Edit)?` returns 403. |
+| `shared/scope.rs` | Turns the principal's scope into the set of allowed location ids (recursive query over `locations`). Owners and TENANT scope see everything. `scope.check(location_id)?` returns 404 outside it. |
+| `shared/audit.rs` | `audit::record(tx, principal, action, entity, before, after)`: one `audit_log` row in the caller's transaction. |
+| `GET /health`, `GET /ready` | Liveness, and readiness with a `SELECT 1`. No auth. |
+| Test harness | `tests/common/app.rs`: build the router on a `#[sqlx::test]` pool; sign test JWTs with a test secret; send requests with `tower::ServiceExt::oneshot`. Dev dependencies: `tower`, `http-body-util`. |
+
+`sqlx::query!` checks SQL against the schema at build time, so builds need `DATABASE_URL` or the committed `.sqlx/` offline data (`cargo sqlx prepare`). CI builds with `SQLX_OFFLINE=true`.
+
+## 3. Endpoints
+
+Permissions: **V** = `INVENTORY_VIEW`, **E** = `INVENTORY_EDIT`, **C** = `INVENTORY_COUNT`, **S** = service key. Owners have all of them. "Scoped" means a location outside the user's scope answers 404.
+
+### 3.1 Catalog (`src/catalog/`, tenant-wide, not scoped)
+
+| Method and path | Perm | Request → response | Notes |
+| --- | --- | --- | --- |
+| `GET /v1/categories` | V | `ListCategoriesQuery` + `PageParams` → `Page<CategoryResponse>` | |
+| `POST /v1/categories` | E | `CreateCategoryRequest` → 201 `CategoryResponse` | 409 `CATEGORY_NAME_TAKEN`; audit |
+| `PATCH /v1/categories/{id}` | E | `UpdateCategoryRequest` → `CategoryResponse` | audit |
+| `DELETE /v1/categories/{id}` | E | → 204 | 409 `CATEGORY_HAS_ITEMS`; soft delete; audit |
+| `GET /v1/suppliers` | V | `ListSuppliersQuery` + `PageParams` → `Page<SupplierResponse>` | |
+| `POST /v1/suppliers` | E | `CreateSupplierRequest` → 201 `SupplierResponse` | 409 `SUPPLIER_NIT_TAKEN`; audit |
+| `GET /v1/suppliers/{id}` | V | → `SupplierResponse` | |
+| `PATCH /v1/suppliers/{id}` | E | `UpdateSupplierRequest` → `SupplierResponse` | audit |
+| `DELETE /v1/suppliers/{id}` | E | `DeleteSupplierQuery` → 204 | 409 `SUPPLIER_HAS_ITEMS` unless `unassignItems=true`; audit |
+| `GET /v1/suppliers/{id}/items` | V | `PageParams` → `Page<ItemResponse>` | |
+| `GET /v1/items` | V | `ListItemsQuery` + `PageParams` → `Page<ItemResponse>` | `q` on name, SKU, barcode; `lowStock` uses the tenant total |
+| `POST /v1/items` | E | `CreateItemRequest` → 201 `ItemResponse` | category and supplier must be in the tenant (404); 409 `ITEM_SKU_TAKEN`, `ITEM_BARCODE_TAKEN`; audit |
+| `GET /v1/items/{id}` | V | → `ItemResponse` | with `totalStock`, `lowStock` |
+| `PATCH /v1/items/{id}` | E | `UpdateItemRequest` → `ItemResponse` | audit |
+| `DELETE /v1/items/{id}` | E | → 204 | 409 `ITEM_HAS_STOCK` while the total is above 0; audit |
+| `GET /v1/items/{id}/stock` | V | `PageParams` → `Page<StockLevelResponse>` | only locations in scope |
+
+### 3.2 Locations (`src/locations/`, scoped)
+
+| Method and path | Perm | Request → response | Notes |
+| --- | --- | --- | --- |
+| `GET /v1/locations` | V | `ListLocationsQuery` + `PageParams` → `Page<LocationResponse>`, or `Vec<LocationTreeNode>` with `tree=true` | |
+| `POST /v1/locations` | E | `CreateLocationRequest` → 201 `LocationResponse` | parent in scope; no cycles; audit |
+| `GET /v1/locations/{id}` | V | → `LocationResponse` | |
+| `PATCH /v1/locations/{id}` | E | `UpdateLocationRequest` → `LocationResponse` | moving under its own subtree → 400; audit |
+| `DELETE /v1/locations/{id}` | E | → 204 | 409 `LOCATION_HAS_STOCK`, `LOCATION_HAS_CHILDREN`; audit |
+| `PUT /v1/locations/by-ref/{source}/{type}/{externalId}` | S or E | `UpsertLocationByRefRequest` → `LocationResponse` (201 on insert, 200 on update) | `parentRef` resolved in the tenant; upsert on the external ref |
+| `GET /v1/locations/{id}/stock` | V | `LocationStockQuery` + `PageParams` → `Page<StockLevelResponse>` | `includeDescendants` sums the subtree |
+| `PUT /v1/locations/{id}/targets` | E | `SetTargetsRequest` → `Vec<StockLevelResponse>` | upserts targets and thresholds, never `quantity`; audit |
+| `GET /v1/stock-templates` | V | `PageParams` → `Page<StockTemplateResponse>` | |
+| `POST /v1/stock-templates` | E | `CreateStockTemplateRequest` → 201 `StockTemplateResponse` | audit |
+| `POST /v1/stock-templates/{id}/apply` | E | `ApplyStockTemplateRequest` → `Vec<StockLevelResponse>` | every location in scope; audit |
+
+### 3.3 Stock (`src/stock/`, scoped)
+
+| Method and path | Perm | Request → response | Notes |
+| --- | --- | --- | --- |
+| `POST /v1/operations` | E, or S for SALE | `PostOperationRequest` + `Idempotency-Key` → 201 `OperationResponse` with balances | the core transaction (§6.2 of the data-model doc); 409 `INSUFFICIENT_STOCK` with the line; a repeated key returns the first operation with 200 |
+| `GET /v1/operations` | V | `ListOperationsQuery` + `PageParams` → `Page<OperationResponse>` | only operations touching locations in scope |
+| `GET /v1/operations/{id}` | V | → `OperationResponse` | |
+| `GET /v1/movements` | V | `ListMovementsQuery` + `PageParams` → `Page<MovementResponse>` | |
+| `GET /v1/locations/{id}/restock-preview` | C | → `RestockPreviewResponse` | nothing is written |
+| `POST /v1/locations/{id}/restock` | C | `RestockRequest` + `Idempotency-Key` → `RestockResponse` | one RESTOCK operation with what can move, plus what's missing |
+| `GET /v1/alerts/low-stock` | V | `LowStockQuery` + `PageParams` → `Page<StockLevelResponse>` | per-location thresholds |
+
+### 3.4 Counts (`src/counts/`, scoped)
+
+| Method and path | Perm | Request → response | Notes |
+| --- | --- | --- | --- |
+| `POST /v1/counts` | C | `OpenCountRequest` → 201 `CountResponse` | 409 `COUNT_ALREADY_OPEN` for the location |
+| `GET /v1/counts` | V | `ListCountsQuery` + `PageParams` → `Page<CountResponse>` | |
+| `GET /v1/counts/{id}` | V | → `CountResponse` | |
+| `PUT /v1/counts/{id}/lines` | C | `RecordCountLinesRequest` → `CountResponse` | reads `stock_levels` in the same transaction as the update (§6.4) |
+| `POST /v1/counts/{id}/post` | C | → `PostCountResponse` (new: `operationId`, adjustments) | posts the COUNT operation through `stock::repos` in the same transaction |
+| `POST /v1/counts/{id}/cancel` | C | → `CountResponse` | |
+
+**Total: 42 endpoints**: 16 catalog, 11 locations, 7 stock, 6 counts, 2 health. `GET /docs` is added once OpenAPI lands.
+
+### 3.5 DTOs still missing
+
+Most shapes exist. These are new:
+
+- `PostCountResponse { operationId, adjustments: [{ item, delta }] }`.
+- Balances on the operation response (`[{ itemId, locationId, quantity }]`): add them to `OperationResponse`, or wrap it in `PostOperationResponse`.
+- A summary shape for `GET /v1/operations` if returning every line per row is too heavy.
+
+## 4. How one module is built
+
+The same pattern in every module, shown for categories:
+
+```rust
+// routes/category.rs
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/categories", get(list).post(create))
+        .route("/categories/{id}", patch(update).delete(remove))
+}
+
+async fn create(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<CreateCategoryRequest>,
+) -> Result<ApiResponse<CategoryResponse>, AppError> {
+    principal.require(Permission::Edit)?;
+    let category = services::category::create(&state.pool, &principal, body.into()).await?;
+    Ok(ApiResponse::created(category.into()))
+}
+```
+
+- **Service:** opens the transaction, applies the model rule (`Category::create`), calls the repo, writes the audit row, commits, and returns the domain type.
+- **Repo:** plain functions over `&mut PgConnection` with `sqlx::query_as!`. They're plain functions rather than structs, so a service can run several of them in one transaction.
+
+## 5. Order of work
+
+**Step 1 is done.** Two pieces moved to step 4, where they are first needed: resolving a `Scope` to location ids (the type and the token parsing are in place) and the service-key login. The client IP is not yet recorded in `audit_log`. Unknown routes answer 404 `ROUTE_NOT_FOUND` in the error shape.
+
+Each step ends with `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`, including HTTP tests for its endpoints.
+
+1. **Foundation** (section 2), plus `/health` and `/ready`.
+2. **Categories and suppliers**: smallest CRUD; proves the error mapping, pagination, audit and test harness.
+3. **Items**: filters, `lowStock`, the delete rule.
+4. **Locations**: tree, by-ref upsert, scope resolution (the first scoped module).
+5. **Operations and movements**: the core transaction; 50 parallel OUT operations never go negative; idempotent replay.
+6. **Targets, stock templates, restock**, including the preview.
+7. **Counts**: open, record, post, cancel.
+8. **Low-stock alerts and the outbox dispatcher** (background task, HMAC-signed webhook). Needs the `reqwest`, `hmac` and `sha2` dependencies.
+9. **OpenAPI at `/docs`** (`utoipa`) and the README for the LyHost integration.
+
+## 6. Decisions to confirm
+
+1. **One PR or one per step.** I recommend this branch carry steps 1 and 2 as the first PR, then one PR per step. 42 endpoints in one PR would be too big to review well, by people or by CodeRabbit.
+2. **Service key now or later.** It's only needed for the LyHost backend (location sync, guest SALE). I recommend building the JWT path in step 1 and the service key in step 4, with the by-ref sync.
+3. **Legacy permissions.** Map `PROPERTY_VIEW`/`PROPERTY_EDIT` to `INVENTORY_*` behind `LEGACY_PERMISSIONS` until LyHost seeds the new permissions. Recommended: on by default in development.
+4. **OpenAPI timing.** Step 9 as planned, or annotate each handler with `utoipa` as it's written. Doing it as we go avoids a big pass at the end, at the cost of an extra derive on each DTO.

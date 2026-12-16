@@ -1,0 +1,209 @@
+//! Who is calling: the [`Principal`] extractor.
+//!
+//! Callers send LyHost's own access token (`Authorization: Bearer <jwt>`). It is
+//! checked here with the secret LyHost signs it with; the API never calls
+//! LyHost to log in. Known limit: a token stays valid until it expires (15
+//! minutes), even if the user's password or roles change in LyHost meanwhile.
+
+use std::collections::{BTreeSet, HashMap};
+
+use axum::{
+    extract::FromRequestParts,
+    http::{HeaderMap, header::AUTHORIZATION, request::Parts},
+};
+use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use super::{actor::Actor, error::AppError, ids::TenantId, scope::Scope};
+use crate::{app::AppState, config::Config};
+
+/// LyHost access tokens live 15 minutes; refresh tokens 7 days. A token that
+/// lives longer than this (plus a minute of clock skew) is a refresh token.
+const MAX_ACCESS_TOKEN_SECONDS: i64 = 15 * 60 + 60;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Permission {
+    /// Read the catalog, stock, operations and counts.
+    View,
+    /// Change the catalog and locations, and post operations.
+    Edit,
+    /// Housekeeping: counts and restock.
+    Count,
+}
+
+impl Permission {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Permission::View => "INVENTORY_VIEW",
+            Permission::Edit => "INVENTORY_EDIT",
+            Permission::Count => "INVENTORY_COUNT",
+        }
+    }
+
+    /// The permissions a LyHost permission name grants. `INVENTORY_EDIT` and
+    /// `INVENTORY_COUNT` include viewing. With `legacy`, `PROPERTY_VIEW` and
+    /// `PROPERTY_EDIT` stand in until LyHost seeds the `INVENTORY_*` ones.
+    fn from_lyhost(name: &str, legacy: bool) -> &'static [Permission] {
+        use Permission::*;
+        match name {
+            "INVENTORY_VIEW" => &[View],
+            "INVENTORY_EDIT" => &[Edit, View],
+            "INVENTORY_COUNT" => &[Count, View],
+            "PROPERTY_VIEW" if legacy => &[View],
+            "PROPERTY_EDIT" if legacy => &[Edit, Count, View],
+            _ => &[],
+        }
+    }
+}
+
+/// The caller of a request, taken from a verified LyHost access token.
+#[derive(Debug, Clone)]
+pub struct Principal {
+    pub tenant_id: TenantId,
+    pub actor: Actor,
+    pub is_owner: bool,
+    /// Where each permission applies. A permission that isn't here isn't held.
+    grants: HashMap<Permission, Scope>,
+}
+
+impl Principal {
+    /// The scope the caller holds `permission` in, or 403.
+    pub fn require(&self, permission: Permission) -> Result<&Scope, AppError> {
+        self.grants.get(&permission).ok_or_else(|| {
+            AppError::Forbidden(format!("Requires the {} permission", permission.as_str()))
+        })
+    }
+
+    pub fn can(&self, permission: Permission) -> bool {
+        self.grants.contains_key(&permission)
+    }
+
+    /// Verifies a LyHost access token and reads the caller from it.
+    pub fn from_token(token: &str, config: &Config) -> Result<Self, AppError> {
+        let key = DecodingKey::from_secret(config.jwt_secret.as_bytes());
+        let claims = decode::<Claims>(token, &key, &Validation::new(Algorithm::HS256))
+            .map_err(|_| AppError::Unauthorized("Invalid or expired token".into()))?
+            .claims;
+
+        if claims.kind.as_deref() == Some("guest") {
+            return Err(AppError::Unauthorized(
+                "Guest tokens can't use the inventory API".into(),
+            ));
+        }
+        if claims.exp - claims.iat > MAX_ACCESS_TOKEN_SECONDS {
+            return Err(AppError::Unauthorized(
+                "Refresh tokens can't be used here".into(),
+            ));
+        }
+        let (Some(user_id), Some(email), Some(tenant_id)) =
+            (claims.user_id, claims.email, claims.tenant_id)
+        else {
+            return Err(AppError::Unauthorized("Not a LyHost staff token".into()));
+        };
+
+        let mut grants: HashMap<Permission, Scope> = HashMap::new();
+        if claims.is_owner {
+            for permission in [Permission::View, Permission::Edit, Permission::Count] {
+                grants.insert(permission, Scope::Tenant);
+            }
+        }
+        for assignment in claims.role_assignments {
+            let Some(scope) = assignment.scope.into_scope() else {
+                continue;
+            };
+            for name in &assignment.permissions {
+                for &permission in Permission::from_lyhost(name, config.legacy_permissions) {
+                    let merged = match grants.remove(&permission) {
+                        Some(held) => held.union(scope.clone()),
+                        None => scope.clone(),
+                    };
+                    grants.insert(permission, merged);
+                }
+            }
+        }
+
+        Ok(Self {
+            tenant_id: TenantId(tenant_id),
+            actor: Actor {
+                id: user_id,
+                email: email.trim().to_lowercase(),
+            },
+            is_owner: claims.is_owner,
+            grants,
+        })
+    }
+}
+
+impl FromRequestParts<AppState> for Principal {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
+        let token = bearer_token(&parts.headers)?;
+        Principal::from_token(token, &state.config)
+    }
+}
+
+fn bearer_token(headers: &HeaderMap) -> Result<&str, AppError> {
+    headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .ok_or_else(|| AppError::Unauthorized("Missing bearer token".into()))
+}
+
+/// The claims of a LyHost access token (`JwtPayload` in lymon-backend). User
+/// fields are optional so a guest token fails with a clear message.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Claims {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    user_id: Option<Uuid>,
+    email: Option<String>,
+    tenant_id: Option<Uuid>,
+    #[serde(default)]
+    is_owner: bool,
+    #[serde(default)]
+    role_assignments: Vec<AssignmentClaim>,
+    iat: i64,
+    exp: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct AssignmentClaim {
+    #[serde(default)]
+    permissions: Vec<String>,
+    scope: ScopeClaim,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "UPPERCASE")]
+enum ScopeClaim {
+    Tenant,
+    Property {
+        #[serde(rename = "resourceIds", default)]
+        resource_ids: Vec<String>,
+    },
+    Unit {
+        #[serde(rename = "resourceIds", default)]
+        resource_ids: Vec<String>,
+    },
+    /// A scope type this API doesn't know yet grants nothing.
+    #[serde(other)]
+    Unknown,
+}
+
+impl ScopeClaim {
+    fn into_scope(self) -> Option<Scope> {
+        match self {
+            ScopeClaim::Tenant => Some(Scope::Tenant),
+            ScopeClaim::Property { resource_ids } | ScopeClaim::Unit { resource_ids } => Some(
+                Scope::Resources(resource_ids.into_iter().collect::<BTreeSet<_>>()),
+            ),
+            ScopeClaim::Unknown => None,
+        }
+    }
+}

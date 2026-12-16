@@ -14,7 +14,9 @@ tests/
   common/            shared by every target, never a target itself
     mod.rs
     fixtures.rs      valid inputs and entities to start a test from
-    mocks.rs         in-memory doubles for repo and service traits
+    http.rs          build the app, sign LyHost tokens, send requests
+    mocks.rs         doubles for services outside this API (the LyHost webhook)
+  app/               config, router layers, health checks
   catalog/
     main.rs          target entry: pulls in common, declares the layers
     models/          one file per src/catalog/models/ file
@@ -37,12 +39,22 @@ so `common` allows dead code.
 | Layer      | Runs against                                    | Database |
 | ---------- | ----------------------------------------------- | -------- |
 | `models`   | the domain types and DTOs, no doubles           | no       |
-| `services` | the real service over the doubles in `mocks.rs` | no       |
 | `repos`    | Postgres, one fresh database per test via `#[sqlx::test]` | yes |
-| `routes`   | the router via `tower::ServiceExt::oneshot`, services over doubles | no |
+| `services` | the real service and repos on that Postgres      | yes      |
+| `routes`   | the whole router via `common::http::send` (`tower::ServiceExt::oneshot`) with signed test tokens | yes |
 
-Repos are never mocked in their own tests: what they do is SQL, and only
-Postgres can check it.
+Repos are plain functions, not traits, so nothing in this API is mocked: what
+services and routes do is mostly SQL in a transaction, and only Postgres can
+check it. `#[sqlx::test]` gives each test its own database with the migrations
+applied, so tests don't share rows and can run in parallel. Doubles in
+`mocks.rs` are only for services outside this API, such as the LyHost webhook.
+
+Tests that need no database use `common::http::offline_pool()`, which never
+connects; it also shows how the API behaves when Postgres is down.
+
+Route tests sign tokens with `common::http::sign(&claims)`. Start from
+`staff_claims()` and add the role assignments the test needs with
+`assignment(&["INVENTORY_EDIT"], json!({"type": "TENANT"}))`.
 
 ## Rules
 

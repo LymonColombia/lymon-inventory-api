@@ -1,7 +1,12 @@
 pub mod actor;
+pub mod audit;
+pub mod auth;
 pub mod dto;
 pub mod error;
+pub mod extract;
 pub mod ids;
 pub mod pagination;
+pub mod response;
+pub mod scope;
 pub mod text_enum;
 pub mod validate;

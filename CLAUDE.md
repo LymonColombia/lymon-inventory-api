@@ -8,11 +8,18 @@ Testing layout: `docs/architecture/testing.md`.
 
 ```bash
 docker compose up -d                          # Postgres on 127.0.0.1:5434
-cargo test                                    # every test target
+cargo run                                     # needs DATABASE_URL and LYHOST_JWT_SECRET (.env.example)
+cargo test                                    # every test target; needs Postgres running
 cargo test --test catalog                     # one module's tests
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
+cargo sqlx prepare                            # after adding or changing a sqlx::query! macro
+SQLX_OFFLINE=true cargo build                 # build without a database, from .sqlx/
 ```
+
+`sqlx::query!` checks SQL against the live schema at build time. Commit the
+`.sqlx/` folder that `cargo sqlx prepare` writes, so builds without a database
+keep working.
 
 ## Layout
 
@@ -46,6 +53,18 @@ per entity:
   (`shared/error.rs`); use `DomainError::rule("...")` for a broken rule.
 - **DTOs.** JSON is camelCase. PATCH bodies use `double_option` / `patched`
   from `shared/dto.rs` to tell a missing field from `null`.
+- **Handlers** (`routes/`). Take `Principal` and check
+  `principal.require(Permission::…)?` first. Use `shared::extract::{Json, Query, Path}`,
+  never Axum's, so bad input answers 400 in the API's error shape. Return
+  `Result<ApiResponse<T>, AppError>` (`NoContent` for deletes). Keep them thin: writes
+  go through a service.
+- **Services** open the transaction, apply the model rule, call repo functions on the
+  same `&mut PgConnection`, write `shared::audit::record` in that transaction, and
+  return domain types. Repos are plain functions over `&mut PgConnection`, not traits.
+- **HTTP errors.** `AppError` in `shared/error.rs`. Database errors convert with `?`:
+  unique violations become 409 with a code per constraint (`unique_conflict`; add one
+  when a migration adds a unique index), foreign key violations 409, check violations
+  400, no row 404.
 - **Lists.** Pagination is shared: handlers take
   `Query(filter): Query<ListXQuery>, Query(page): Query<PageParams>` and return
   `Page<T>`. Never put `page`/`limit` on a filter struct, and never
