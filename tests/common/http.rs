@@ -28,14 +28,9 @@ use lymon_inventory_api::{
 pub const JWT_SECRET: &str = "test-secret";
 
 pub fn config() -> Config {
-    config_with(false)
-}
-
-pub fn config_with(legacy_permissions: bool) -> Config {
     Config::from_lookup(|name| match name {
         "DATABASE_URL" => Some("postgres://unused".into()),
         "LYHOST_JWT_SECRET" => Some(JWT_SECRET.into()),
-        "LEGACY_PERMISSIONS" => Some(legacy_permissions.to_string()),
         _ => None,
     })
     .expect("test config is valid")

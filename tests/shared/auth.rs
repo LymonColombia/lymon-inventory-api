@@ -14,9 +14,7 @@ use lymon_inventory_api::shared::{
     scope::Scope,
 };
 
-use crate::common::http::{
-    assignment, config, config_with, offline_pool, sign, sign_with, staff_claims, state,
-};
+use crate::common::http::{assignment, config, offline_pool, sign, sign_with, staff_claims, state};
 
 fn principal(claims: &Value) -> Result<Principal, AppError> {
     Principal::from_token(&sign(claims), &config())
@@ -127,17 +125,14 @@ fn an_unknown_scope_type_grants_nothing() {
 }
 
 #[test]
-fn property_permissions_count_only_in_legacy_mode() {
+fn other_lyhost_permissions_grant_nothing_here() {
     let claims = with_assignments(vec![assignment(
-        &["PROPERTY_EDIT"],
+        &["PROPERTY_VIEW", "PROPERTY_EDIT", "UNIT_EDIT"],
         json!({"type": "TENANT"}),
     )]);
-    let token = sign(&claims);
-    let strict = Principal::from_token(&token, &config_with(false)).unwrap();
-    assert!(!strict.can(Permission::View));
-    let legacy = Principal::from_token(&token, &config_with(true)).unwrap();
+    let staff = principal(&claims).unwrap();
     for permission in [Permission::View, Permission::Manage, Permission::Move] {
-        assert!(legacy.can(permission), "{permission:?}");
+        assert!(!staff.can(permission), "{permission:?}");
     }
 }
 

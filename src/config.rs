@@ -10,9 +10,6 @@ pub struct Config {
     pub jwt_secret: String,
     /// Origins allowed by CORS. Empty allows none.
     pub cors_origins: Vec<String>,
-    /// Accept LyHost's `PROPERTY_VIEW` / `PROPERTY_EDIT` as the `INVENTORY_*`
-    /// permissions until LyHost seeds the new ones.
-    pub legacy_permissions: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -43,16 +40,6 @@ impl Config {
                 value,
             })?,
         };
-        let legacy_permissions = match get("LEGACY_PERMISSIONS").as_deref().map(str::trim) {
-            None | Some("") | Some("false") => false,
-            Some("true") => true,
-            Some(other) => {
-                return Err(ConfigError::Invalid {
-                    name: "LEGACY_PERMISSIONS",
-                    value: other.to_string(),
-                });
-            }
-        };
         let cors_origins = get("CORS_ORIGINS")
             .unwrap_or_default()
             .split(',')
@@ -74,7 +61,6 @@ impl Config {
             port,
             jwt_secret: required("LYHOST_JWT_SECRET")?,
             cors_origins,
-            legacy_permissions,
         })
     }
 }

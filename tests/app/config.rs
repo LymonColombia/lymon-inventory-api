@@ -20,7 +20,6 @@ fn defaults_fill_the_optional_values() {
     let config = load(&REQUIRED).unwrap();
     assert_eq!(config.port, 8080);
     assert!(config.cors_origins.is_empty());
-    assert!(!config.legacy_permissions);
 }
 
 #[test]
@@ -32,7 +31,6 @@ fn reads_every_value() {
             "CORS_ORIGINS",
             "http://localhost:4200, https://app.lymon.co ,",
         ),
-        ("LEGACY_PERMISSIONS", "true"),
     ]);
     let config = load(&vars).unwrap();
     assert_eq!(config.port, 9000);
@@ -40,7 +38,6 @@ fn reads_every_value() {
         config.cors_origins,
         ["http://localhost:4200", "https://app.lymon.co"]
     );
-    assert!(config.legacy_permissions);
 }
 
 #[test]
@@ -59,7 +56,6 @@ fn a_missing_or_blank_required_value_stops_startup() {
 fn a_malformed_value_stops_startup() {
     for (name, value) in [
         ("PORT", "eighty"),
-        ("LEGACY_PERMISSIONS", "yes"),
         ("CORS_ORIGINS", "http://bad\norigin"),
         // The browser sends no trailing slash, so this would never match.
         ("CORS_ORIGINS", "https://app.lymon.co/"),

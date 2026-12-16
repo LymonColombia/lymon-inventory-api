@@ -44,16 +44,14 @@ impl Permission {
     }
 
     /// The permissions a LyHost permission name grants. `INVENTORY_MANAGE` and
-    /// `INVENTORY_MOVEMENT_CREATE` include viewing. With `legacy`, `PROPERTY_VIEW`
-    /// and `PROPERTY_EDIT` stand in until LyHost seeds the `INVENTORY_*` ones.
-    fn from_lyhost(name: &str, legacy: bool) -> &'static [Permission] {
+    /// `INVENTORY_MOVEMENT_CREATE` include viewing. Every other LyHost
+    /// permission (`PROPERTY_EDIT`, `RESERVATION_VIEW`...) grants nothing here.
+    fn from_lyhost(name: &str) -> &'static [Permission] {
         use Permission::*;
         match name {
             "INVENTORY_VIEW" => &[View],
             "INVENTORY_MANAGE" => &[Manage, View],
             "INVENTORY_MOVEMENT_CREATE" => &[Move, View],
-            "PROPERTY_VIEW" if legacy => &[View],
-            "PROPERTY_EDIT" if legacy => &[Manage, Move, View],
             _ => &[],
         }
     }
@@ -120,7 +118,7 @@ impl Principal {
                 continue;
             };
             for name in &assignment.permissions {
-                for &permission in Permission::from_lyhost(name, config.legacy_permissions) {
+                for &permission in Permission::from_lyhost(name) {
                     let merged = match grants.remove(&permission) {
                         Some(held) => held.union(scope.clone()),
                         None => scope.clone(),

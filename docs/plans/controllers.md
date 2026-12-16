@@ -25,7 +25,7 @@ Every handler depends on these, so they come first, in one step.
 
 | File | What it holds |
 | --- | --- |
-| `config.rs` | `Config` read once from the environment: `DATABASE_URL`, `PORT`, `LYHOST_JWT_SECRET`, `SERVICE_KEY`, `CORS_ORIGINS`, `LEGACY_PERMISSIONS` (maps `PROPERTY_*` to `INVENTORY_*` until LyHost seeds them). Webhook settings come with the outbox step. Fails at startup on a missing value. |
+| `config.rs` | `Config` read once from the environment: `DATABASE_URL`, `PORT`, `LYHOST_JWT_SECRET`, `SERVICE_KEY`, `CORS_ORIGINS`. Webhook settings come with the outbox step. Fails at startup on a missing value. |
 | `app.rs` | `AppState { pool: PgPool, config: Arc<Config> }` and `router(state) -> Router`, which nests each module's router under `/v1`. Tests build the app through this same function. |
 | `main.rs` | Load `.env`, tracing (JSON in production), `PgPool`, `sqlx::migrate!()`, `tower-http` request-id, trace and CORS layers, serve, graceful shutdown on SIGTERM. |
 | `shared/error.rs` | `AppError`: `Unauthorized`, `Forbidden`, `Validation`, `Domain(DomainError)`, `NotFound(code)`, `Conflict(code)`, `InsufficientStock { line }`, `Internal`. `IntoResponse` writes `{statusCode, code, message, details?}`. `From<sqlx::Error>` maps unique violations (`23505`) to 409 with a code chosen by constraint name, `RowNotFound` to 404, and everything else to 500 without leaking SQL. |
@@ -45,15 +45,25 @@ Permissions: **View** = `INVENTORY_VIEW`, **Manage** = `INVENTORY_MANAGE`, **Mov
 
 ### Permissions in LyHost
 
-LyHost seeds the three permissions in `lymon-backend` (`src/domain/role/value-objects/permission.vo.ts`), following its `DOMAIN_ACTION` names:
+The API grants access only through these three permissions; no other LyHost permission (`PROPERTY_EDIT`, `UNIT_VIEW`...) counts here. Until LyHost puts them in the token, only tenant owners can use the API. **Request for the LyHost team** (`lymon-backend`, `src/domain/role/value-objects/permission.vo.ts`):
 
-| Permission | Allows | Role presets |
+```ts
+  // --- Inventory ---
+  INVENTORY_VIEW = 'INVENTORY_VIEW',
+  INVENTORY_MANAGE = 'INVENTORY_MANAGE',
+  INVENTORY_MOVEMENT_CREATE = 'INVENTORY_MOVEMENT_CREATE',
+```
+
+| Permission | Allows | Add to |
 | --- | --- | --- |
-| `INVENTORY_VIEW` | every read | ADMIN, STAFF |
-| `INVENTORY_MANAGE` | setup: catalog, locations, targets, templates, deletes | ADMIN |
-| `INVENTORY_MOVEMENT_CREATE` | moving stock: operations, restock, counts | ADMIN, STAFF |
+| `INVENTORY_VIEW` | every read: catalog, stock, history, counts, alerts | `ADMIN_PERMISSIONS`, `STAFF_PERMISSIONS` |
+| `INVENTORY_MANAGE` | setup: items, categories, suppliers, locations, target quantities, stock templates, deletes | `ADMIN_PERMISSIONS` |
+| `INVENTORY_MOVEMENT_CREATE` | moving stock: receipts, transfers, adjustments, sales, internal use, restock, counts | `ADMIN_PERMISSIONS`, `STAFF_PERMISSIONS` |
 
-Owners get all three through `ALL_PERMISSIONS`. Until LyHost ships them, `LEGACY_PERMISSIONS=true` maps `PROPERTY_VIEW` to view and `PROPERTY_EDIT` to manage and move.
+- Owners get all three automatically through `ALL_PERMISSIONS`.
+- Existing custom roles need the permissions added, and users get them in their token at their next login.
+- `INVENTORY_MANAGE` and `INVENTORY_MOVEMENT_CREATE` each include viewing here, so a role doesn't need `INVENTORY_VIEW` next to them, though listing it is harmless.
+- Each permission applies in the scope of the role assignment that carries it (`TENANT`, or `PROPERTY`/`UNIT` with `resourceIds`).
 
 ### 3.1 Catalog (`src/catalog/`, tenant-wide, not scoped)
 
@@ -171,5 +181,5 @@ Each step ends with `cargo fmt --check`, `cargo clippy --all-targets -- -D warni
 
 1. **One PR or one per step.** I recommend this branch carry steps 1 and 2 as the first PR, then one PR per step. 42 endpoints in one PR would be too big to review well, by people or by CodeRabbit.
 2. **Service key now or later.** It's only needed for the LyHost backend (location sync, guest SALE). I recommend building the JWT path in step 1 and the service key in step 4, with the by-ref sync.
-3. **Legacy permissions.** Map `PROPERTY_VIEW` to view and `PROPERTY_EDIT` to manage and move, behind `LEGACY_PERMISSIONS`, until LyHost seeds the new permissions. Recommended: on by default in development.
+3. **Permissions.** Decided: no mapping from `PROPERTY_*`. The API accepts only the three `INVENTORY_*` permissions, which LyHost adds to its token (see "Permissions in LyHost").
 4. **OpenAPI timing.** Step 9 as planned, or annotate each handler with `utoipa` as it's written. Doing it as we go avoids a big pass at the end, at the cost of an extra derive on each DTO.
