@@ -1,9 +1,12 @@
 //! Who is calling: the [`Principal`] extractor.
 //!
-//! Callers send LyHost's own access token (`Authorization: Bearer <jwt>`). It is
+//! Users send LyHost's own access token (`Authorization: Bearer <jwt>`). It is
 //! checked here with the secret LyHost signs it with; the API never calls
 //! LyHost to log in. Known limit: a token stays valid until it expires (15
 //! minutes), even if the user's password or roles change in LyHost meanwhile.
+//!
+//! The LyHost backend calls instead with `X-Service-Key`, naming the tenant and
+//! the user it acts for in `X-Tenant-Id`, `X-Actor-Id` and `X-Actor-Email`.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -63,8 +66,19 @@ pub struct Principal {
     pub tenant_id: TenantId,
     pub actor: Actor,
     pub is_owner: bool,
+    /// The LyHost backend, through `X-Service-Key`, rather than a user token.
+    pub is_service: bool,
     /// Where each permission applies. A permission that isn't here isn't held.
     grants: HashMap<Permission, Scope>,
+}
+
+const SERVICE_KEY: &str = "x-service-key";
+
+fn every_permission() -> HashMap<Permission, Scope> {
+    [Permission::View, Permission::Manage, Permission::Move]
+        .into_iter()
+        .map(|permission| (permission, Scope::Tenant))
+        .collect()
 }
 
 impl Principal {
@@ -112,12 +126,11 @@ impl Principal {
             return Err(AppError::Unauthorized("Not a LyHost staff token".into()));
         };
 
-        let mut grants: HashMap<Permission, Scope> = HashMap::new();
-        if claims.is_owner {
-            for permission in [Permission::View, Permission::Manage, Permission::Move] {
-                grants.insert(permission, Scope::Tenant);
-            }
-        }
+        let mut grants = if claims.is_owner {
+            every_permission()
+        } else {
+            HashMap::new()
+        };
         for assignment in claims.role_assignments {
             let Some(scope) = assignment.scope.into_scope() else {
                 continue;
@@ -140,6 +153,7 @@ impl Principal {
                 email: email.trim().to_lowercase(),
             },
             is_owner: claims.is_owner,
+            is_service: false,
             grants,
         })
     }
@@ -149,9 +163,62 @@ impl FromRequestParts<AppState> for Principal {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
+        if parts.headers.contains_key(SERVICE_KEY) {
+            return Principal::from_service_headers(&parts.headers, &state.config);
+        }
         let token = bearer_token(&parts.headers)?;
         Principal::from_token(token, &state.config)
     }
+}
+
+impl Principal {
+    /// The LyHost backend: a matching `X-Service-Key`, and the tenant and user
+    /// it acts for. It holds every permission, tenant-wide.
+    pub fn from_service_headers(headers: &HeaderMap, config: &Config) -> Result<Self, AppError> {
+        let Some(expected) = config.service_key.as_deref() else {
+            return Err(AppError::Unauthorized(
+                "Service calls are turned off".into(),
+            ));
+        };
+        let header = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        };
+        if !header(SERVICE_KEY).is_some_and(|key| same_secret(key, expected)) {
+            return Err(AppError::Unauthorized("Invalid service key".into()));
+        }
+        let tenant_id = header("x-tenant-id").and_then(|id| id.parse::<Uuid>().ok());
+        let actor_id = header("x-actor-id").and_then(|id| id.parse::<Uuid>().ok());
+        let email = header("x-actor-email");
+        let (Some(tenant_id), Some(actor_id), Some(email)) = (tenant_id, actor_id, email) else {
+            return Err(AppError::Unauthorized(
+                "Service calls need X-Tenant-Id, X-Actor-Id and X-Actor-Email".into(),
+            ));
+        };
+        Ok(Self {
+            tenant_id: TenantId(tenant_id),
+            actor: Actor {
+                id: actor_id,
+                email: email.to_lowercase(),
+            },
+            is_owner: false,
+            is_service: true,
+            grants: every_permission(),
+        })
+    }
+}
+
+/// Compares two secrets in time that doesn't depend on where they differ.
+fn same_secret(given: &str, expected: &str) -> bool {
+    given.len() == expected.len()
+        && given
+            .bytes()
+            .zip(expected.bytes())
+            .fold(0, |diff, (a, b)| diff | (a ^ b))
+            == 0
 }
 
 /// The token of `Authorization: Bearer <token>`. The scheme name is

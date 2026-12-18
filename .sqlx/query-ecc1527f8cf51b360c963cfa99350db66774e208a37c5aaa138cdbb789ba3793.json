@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE locations\n         SET parent_id = $3, kind = $4, subtype = $5, name = $6, code = $7,\n             restock_from_location_id = $8, is_active = $9, updated_at = $10\n         WHERE tenant_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Bool",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ecc1527f8cf51b360c963cfa99350db66774e208a37c5aaa138cdbb789ba3793"
+}

@@ -76,6 +76,12 @@ per entity:
   never Axum's, so bad input answers 400 in the API's error shape. Return
   `Result<ApiResponse<T>, AppError>` (`NoContent` for deletes). Keep them thin: writes
   go through a service.
+- **Scope.** Location-bound handlers and services resolve the caller's reach with
+  `locations::services::location::reach(pool, &principal, Permission::…)` (or
+  `repos::location::reach` inside a transaction) and check every location with
+  `reach.check(id)?`, which answers 404 `LOCATION_NOT_FOUND`, the same as a
+  missing row. List queries filter with `reach.ids()` (`$n::uuid[] IS NULL OR id = ANY($n)`).
+  The catalog (items, categories, suppliers) is tenant-wide and skips this.
 - **Services** open the transaction, apply the model rule, call repo functions on the
   same `&mut PgConnection`, write `shared::audit::record` in that transaction, and
   return domain types. Repos are plain functions over `&mut PgConnection`, not traits.
