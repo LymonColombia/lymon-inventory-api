@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE stock_levels\n                 SET quantity = quantity - $4, updated_at = now()\n                 WHERE tenant_id = $1 AND item_id = $2 AND location_id = $3 AND quantity >= $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Numeric"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d980e8ae4233e62e7e24767a5b3defc54af3544a5915acdf688d03d6b25fcd83"
+}
