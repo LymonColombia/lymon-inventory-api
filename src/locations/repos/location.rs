@@ -179,6 +179,23 @@ pub async fn find(
     .transpose()
 }
 
+/// Whether the location exists, share-locking it until the transaction ends
+/// so it cannot be deleted while a new reference to it is saved.
+pub async fn lock_active(
+    db: impl PgExecutor<'_>,
+    tenant: TenantId,
+    id: LocationId,
+) -> Result<bool, sqlx::Error> {
+    let row = sqlx::query_scalar!(
+        "SELECT id FROM locations WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL FOR SHARE",
+        tenant.0,
+        id.0,
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(row.is_some())
+}
+
 /// The location, locked until the transaction ends.
 pub async fn find_for_update(
     db: impl PgExecutor<'_>,

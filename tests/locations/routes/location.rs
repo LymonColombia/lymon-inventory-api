@@ -226,6 +226,27 @@ async fn a_scoped_user_reaches_only_their_properties(pool: PgPool) {
     )
     .await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
+
+    // Their hotel sits at the top level: they can edit it, but not move a
+    // location up there.
+    let reply = request(
+        &pool,
+        "PATCH",
+        &format!("/v1/locations/{h1}"),
+        &staff,
+        Some(json!({"name": "Hotel h1 renamed"})),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let reply = request(
+        &pool,
+        "PATCH",
+        &format!("/v1/locations/{r1}"),
+        &staff,
+        Some(json!({"parentId": null})),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
 }
 
 #[sqlx::test]

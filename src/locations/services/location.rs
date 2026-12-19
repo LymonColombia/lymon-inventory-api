@@ -1,8 +1,8 @@
 //! Location writes: one transaction each, with its audit row.
 //!
-//! Every write is checked against the caller's reach: the location, its new
-//! parent and its restock source must all be locations the caller manages.
-//! Placing a location at the top of the tree needs tenant-wide access.
+//! Every write is checked against the caller's reach: the location, and any
+//! new parent or restock source it is given, must be locations the caller
+//! manages. Moving a location to the top of the tree needs tenant-wide access.
 
 use sqlx::{PgConnection, PgPool};
 
@@ -38,14 +38,15 @@ pub async fn reach(
 }
 
 /// A location the caller may point at (as a parent or a restock source): it
-/// exists, in the tenant, within reach. 404 otherwise.
+/// exists, in the tenant, within reach. 404 otherwise. It stays share-locked
+/// until the transaction ends, so it cannot be deleted meanwhile.
 async fn check_target(
     conn: &mut PgConnection,
     tenant: TenantId,
     reach: &Reach,
     id: LocationId,
 ) -> Result<(), AppError> {
-    if repo::find(&mut *conn, tenant, id).await?.is_some() && reach.contains(id) {
+    if reach.contains(id) && repo::lock_active(&mut *conn, tenant, id).await? {
         Ok(())
     } else {
         Err(location_not_found())
@@ -62,26 +63,32 @@ fn require_tenant_wide(scope: &Scope) -> Result<(), AppError> {
     }
 }
 
-/// Checks the parent and restock source of `input`, and returns the parent's
-/// ancestors for the model's cycle check.
+/// Checks the parent and restock source `input` gives `current` (`None` for
+/// a new location), and returns the new parent's ancestors for the model's
+/// cycle check. A parent or source the location already had is not checked
+/// again: a scoped manager can still edit a location whose parent is outside
+/// their reach, or that sits at the top level.
 async fn check_placement(
     conn: &mut PgConnection,
     tenant: TenantId,
     scope: &Scope,
     reach: &Reach,
     input: &LocationInput,
+    current: Option<&Location>,
 ) -> Result<Vec<LocationId>, AppError> {
-    let ancestors = match input.parent_id {
-        Some(parent) => {
-            check_target(conn, tenant, reach, parent).await?;
-            repo::ancestors(&mut *conn, tenant, parent).await?
+    let mut ancestors = Vec::new();
+    if current.is_none_or(|current| current.parent_id != input.parent_id) {
+        match input.parent_id {
+            Some(parent) => {
+                check_target(conn, tenant, reach, parent).await?;
+                ancestors = repo::ancestors(&mut *conn, tenant, parent).await?;
+            }
+            None => require_tenant_wide(scope)?,
         }
-        None => {
-            require_tenant_wide(scope)?;
-            Vec::new()
-        }
-    };
-    if let Some(source) = input.restock_from_location_id {
+    }
+    if let Some(source) = input.restock_from_location_id
+        && current.is_none_or(|current| current.restock_from_location_id != Some(source))
+    {
         check_target(conn, tenant, reach, source).await?;
     }
     Ok(ancestors)
@@ -118,7 +125,7 @@ pub async fn create(
     let scope = principal.require(Permission::Manage)?;
     let mut tx = pool.begin().await?;
     let reach = repo::reach(&mut *tx, principal.tenant_id, scope).await?;
-    check_placement(&mut tx, principal.tenant_id, scope, &reach, &input).await?;
+    check_placement(&mut tx, principal.tenant_id, scope, &reach, &input, None).await?;
     let location = Location::create(principal.tenant_id, input, None)?;
     repo::insert(&mut *tx, &location).await?;
     record(
@@ -150,7 +157,15 @@ pub async fn update(
     let before = snapshot(&location);
     let is_active = request.is_active;
     let input = request.merge(&location);
-    let ancestors = check_placement(&mut tx, principal.tenant_id, scope, &reach, &input).await?;
+    let ancestors = check_placement(
+        &mut tx,
+        principal.tenant_id,
+        scope,
+        &reach,
+        &input,
+        Some(&location),
+    )
+    .await?;
     location.update(input, &ancestors)?;
     if let Some(is_active) = is_active {
         location.is_active = is_active;
@@ -242,43 +257,46 @@ pub async fn upsert_by_ref(
         (None, None) => None,
     };
     let input = request.into_input(parent_id);
-    let ancestors = check_placement(&mut tx, tenant, scope, &reach, &input).await?;
+    let existing = repo::find_by_ref_for_update(&mut *tx, tenant, &external).await?;
+    if let Some(location) = &existing {
+        reach.check(location.id)?;
+    }
+    let ancestors =
+        check_placement(&mut tx, tenant, scope, &reach, &input, existing.as_ref()).await?;
 
-    let (location, created) =
-        match repo::find_by_ref_for_update(&mut *tx, tenant, &external).await? {
-            Some(mut location) => {
-                reach.check(location.id)?;
-                let before = snapshot(&location);
-                location.update(input, &ancestors)?;
-                repo::update(&mut *tx, &location).await?;
-                if let Some((before, after)) = audit::changes(&before, &snapshot(&location)) {
-                    record(
-                        &mut tx,
-                        principal,
-                        "LOCATION_UPDATED",
-                        location.id,
-                        Some(before),
-                        Some(after),
-                    )
-                    .await?;
-                }
-                (location, false)
-            }
-            None => {
-                let location = Location::create(tenant, input, Some(external))?;
-                repo::insert(&mut *tx, &location).await?;
+    let (location, created) = match existing {
+        Some(mut location) => {
+            let before = snapshot(&location);
+            location.update(input, &ancestors)?;
+            repo::update(&mut *tx, &location).await?;
+            if let Some((before, after)) = audit::changes(&before, &snapshot(&location)) {
                 record(
                     &mut tx,
                     principal,
-                    "LOCATION_CREATED",
+                    "LOCATION_UPDATED",
                     location.id,
-                    None,
-                    Some(snapshot(&location)),
+                    Some(before),
+                    Some(after),
                 )
                 .await?;
-                (location, true)
             }
-        };
+            (location, false)
+        }
+        None => {
+            let location = Location::create(tenant, input, Some(external))?;
+            repo::insert(&mut *tx, &location).await?;
+            record(
+                &mut tx,
+                principal,
+                "LOCATION_CREATED",
+                location.id,
+                None,
+                Some(snapshot(&location)),
+            )
+            .await?;
+            (location, true)
+        }
+    };
     tx.commit().await?;
     Ok((location, created))
 }

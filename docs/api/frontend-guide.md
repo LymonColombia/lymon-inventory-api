@@ -433,9 +433,9 @@ PUT /v1/locations/by-ref/lyhost/hotel_room/{roomId}
 ## 7. Trying it locally
 
 ```bash
+export DATABASE_URL=postgres://inventory:inventory@localhost:5434/inventory
 docker compose up -d && cargo sqlx migrate run
-DATABASE_URL=postgres://inventory:inventory@localhost:5434/inventory \
-  LYHOST_JWT_SECRET=dev-secret SERVICE_KEY=dev-key cargo run
+LYHOST_JWT_SECRET=dev-secret SERVICE_KEY=dev-key cargo run
 ```
 
 Then call it with a LyHost token signed with `dev-secret`, or with the service-key headers above (`X-Service-Key: dev-key` and any tenant and actor UUIDs). `GET /health` needs no auth.
