@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE items\n         SET sku = $3, barcode = $4, name = $5, description = $6, category_id = $7,\n             supplier_id = $8, kind = $9, is_sellable = $10, sale_price = $11, unit = $12,\n             min_stock = $13, image_key = $14, is_active = $15, updated_at = $16\n         WHERE tenant_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bool",
+        "Numeric",
+        "Text",
+        "Numeric",
+        "Text",
+        "Bool",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5cc75c3bc542f68b40859e2047cef23b03889a62eafb392a3ca960913c5dfca4"
+}

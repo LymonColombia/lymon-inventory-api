@@ -156,3 +156,20 @@ pub async fn list(
         total.try_into().unwrap_or(0),
     ))
 }
+
+/// Whether the category exists (and isn't deleted), holding a share lock until
+/// the transaction ends so it can't be deleted while an item starts using it.
+pub async fn lock_active(
+    db: impl PgExecutor<'_>,
+    tenant: TenantId,
+    id: CategoryId,
+) -> Result<bool, sqlx::Error> {
+    let row = sqlx::query_scalar!(
+        "SELECT id FROM categories WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL FOR SHARE",
+        tenant.0,
+        id.0,
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(row.is_some())
+}

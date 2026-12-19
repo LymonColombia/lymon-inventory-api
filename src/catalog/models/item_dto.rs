@@ -122,6 +122,11 @@ pub struct ItemResponse {
     pub sale_price: Option<Decimal>,
     pub unit: String,
     pub min_stock: Decimal,
+    /// Sum of the item's stock in every location of the tenant.
+    pub total_stock: Decimal,
+    /// `totalStock` is at or below `minStock`. Never set when `minStock` is 0,
+    /// which means the item has no threshold.
+    pub low_stock: bool,
     pub image_key: Option<String>,
     pub is_active: bool,
     pub created_at: DateTime<Utc>,
@@ -129,9 +134,17 @@ pub struct ItemResponse {
 }
 
 impl ItemResponse {
-    /// The repo loads the category and supplier names with the item.
-    pub fn new(item: Item, category_name: String, supplier_name: Option<String>) -> Self {
+    /// The repo loads the category and supplier names and the stock total
+    /// with the item.
+    pub fn new(
+        item: Item,
+        category_name: String,
+        supplier_name: Option<String>,
+        total_stock: Decimal,
+    ) -> Self {
         Self {
+            total_stock,
+            low_stock: item.min_stock > Decimal::ZERO && total_stock <= item.min_stock,
             id: item.id,
             sku: item.sku,
             barcode: item.barcode,

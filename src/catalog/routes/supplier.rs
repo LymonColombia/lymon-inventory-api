@@ -1,16 +1,20 @@
 //! `/v1/suppliers`. Tenant-wide: no location scope applies to the catalog.
-//! `GET /v1/suppliers/{id}/items` comes with the items endpoints.
 
 use axum::{Router, extract::State, routing::get};
 
 use crate::{
     app::AppState,
     catalog::{
+        models::item_dto::ItemResponse,
         models::supplier_dto::{
             CreateSupplierRequest, DeleteSupplierQuery, ListSuppliersQuery, SupplierResponse,
             UpdateSupplierRequest,
         },
-        repos::supplier as repo,
+        repos::{
+            item::{self as items, ItemFilter},
+            supplier as repo,
+        },
+        routes::item::response as item_response,
         services::supplier as service,
     },
     shared::{
@@ -27,6 +31,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/suppliers", get(list).post(create))
         .route("/suppliers/{id}", get(show).patch(update).delete(remove))
+        .route("/suppliers/{id}/items", get(supplier_items))
 }
 
 async fn list(
@@ -86,4 +91,27 @@ async fn remove(
     principal.require(Permission::Manage)?;
     service::delete(&state.pool, &principal, id, query.unassign_items).await?;
     Ok(NoContent)
+}
+
+/// The supplier's items, like `GET /v1/items?supplierId=`, but 404 when the
+/// supplier doesn't exist.
+async fn supplier_items(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(id): Path<SupplierId>,
+    Query(page): Query<PageParams>,
+) -> Result<ApiResponse<Page<ItemResponse>>, AppError> {
+    principal.require(Permission::View)?;
+    let page = page.resolve()?;
+    repo::find(&state.pool, principal.tenant_id, id)
+        .await?
+        .ok_or_else(service::not_found)?;
+    let filter = ItemFilter {
+        supplier_id: Some(id),
+        ..ItemFilter::default()
+    };
+    let (found, total) = items::list(&state.pool, principal.tenant_id, &filter, page).await?;
+    Ok(ApiResponse::ok(
+        Page::new(found, page, total).map(item_response),
+    ))
 }

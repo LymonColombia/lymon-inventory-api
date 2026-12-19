@@ -11,4 +11,5 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .merge(category::router())
         .merge(supplier::router())
+        .merge(item::router())
 }
