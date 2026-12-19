@@ -47,6 +47,14 @@ pub struct Reference {
     pub id: String,
 }
 
+/// The balance of one (item, location) pair an operation touched.
+#[derive(Debug, Clone)]
+pub struct Balance {
+    pub item_id: ItemId,
+    pub location_id: LocationId,
+    pub quantity: Decimal,
+}
+
 /// A posted change of stock: one header with its lines. Never edited after posting.
 #[derive(Debug, Clone)]
 pub struct Operation {

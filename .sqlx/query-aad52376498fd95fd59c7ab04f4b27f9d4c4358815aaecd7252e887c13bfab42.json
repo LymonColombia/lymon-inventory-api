@@ -1,0 +1,144 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, tenant_id, type AS kind, reference_type, reference_id, note,\n                   idempotency_key, actor_id, actor_email, created_at\n            FROM stock_operations o\n            WHERE o.tenant_id = $1\n              AND ($2::text IS NULL OR o.type = $2)\n              AND ($3::text IS NULL OR o.reference_type = $3)\n              AND ($4::text IS NULL OR o.reference_id = $4)\n              AND ($5::timestamptz IS NULL OR o.created_at >= $5)\n              AND ($6::timestamptz IS NULL OR o.created_at <= $6)\n              AND EXISTS (\n                  SELECT 1 FROM stock_movements m\n                  WHERE m.operation_id = o.id\n                    AND ($7::uuid[] IS NULL\n                         OR m.from_location_id = ANY($7)\n                         OR m.to_location_id = ANY($7))\n              )\n            ORDER BY o.created_at DESC, o.id\n            LIMIT $8 OFFSET $9",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_operations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_operations",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stock_operations",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "reference_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stock_operations",
+            "name": "reference_type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "reference_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stock_operations",
+            "name": "reference_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "note",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stock_operations",
+            "name": "note"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "idempotency_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stock_operations",
+            "name": "idempotency_key"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "actor_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_operations",
+            "name": "actor_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "actor_email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stock_operations",
+            "name": "actor_email"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "stock_operations",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "UuidArray",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "aad52376498fd95fd59c7ab04f4b27f9d4c4358815aaecd7252e887c13bfab42"
+}

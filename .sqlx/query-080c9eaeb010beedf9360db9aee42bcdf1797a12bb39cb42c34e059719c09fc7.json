@@ -1,0 +1,168 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.id, m.operation_id, o.type AS operation_type, m.type AS kind, m.item_id, m.quantity,\n                   m.from_location_id, m.to_location_id, m.unit_cost, m.unit_price, m.reason,\n                   m.created_at\n            FROM stock_movements m\n            JOIN stock_operations o\n              ON o.id = m.operation_id AND o.tenant_id = m.tenant_id\n            WHERE m.tenant_id = $1\n              AND ($2::uuid IS NULL OR m.item_id = $2)\n              AND ($3::uuid IS NULL OR m.from_location_id = $3 OR m.to_location_id = $3)\n              AND ($4::text IS NULL OR m.type = $4)\n              AND ($5::timestamptz IS NULL OR m.created_at >= $5)\n              AND ($6::timestamptz IS NULL OR m.created_at <= $6)\n              AND ($7::uuid[] IS NULL\n                   OR m.from_location_id = ANY($7)\n                   OR m.to_location_id = ANY($7))\n            ORDER BY m.created_at DESC, m.id\n            LIMIT $8 OFFSET $9",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_movements",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "operation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_movements",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "operation_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stock_operations",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stock_movements",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "item_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_movements",
+            "name": "item_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "quantity",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "stock_movements",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "from_location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_movements",
+            "name": "from_location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "to_location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_movements",
+            "name": "to_location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "unit_cost",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "stock_movements",
+            "name": "unit_cost"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "unit_price",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "stock_movements",
+            "name": "unit_price"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stock_movements",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "stock_movements",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "UuidArray",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "080c9eaeb010beedf9360db9aee42bcdf1797a12bb39cb42c34e059719c09fc7"
+}

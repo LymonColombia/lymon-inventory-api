@@ -98,7 +98,20 @@ pub struct OperationResponse {
     pub note: Option<String>,
     pub actor: ActorResponse,
     pub lines: Vec<MovementResponse>,
+    /// The balances of the pairs the operation touched. Only a posted
+    /// operation answers with them; the reads leave them out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub balances: Vec<BalanceResponse>,
     pub created_at: DateTime<Utc>,
+}
+
+/// The balance of one (item, location) pair an operation touched.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BalanceResponse {
+    pub item_id: ItemId,
+    pub location_id: LocationId,
+    pub quantity: Decimal,
 }
 
 impl From<Operation> for OperationResponse {
@@ -118,7 +131,16 @@ impl From<Operation> for OperationResponse {
                 .into_iter()
                 .map(|line| MovementResponse::new(line, id, kind, created_at))
                 .collect(),
+            balances: Vec::new(),
             created_at,
         }
+    }
+}
+
+impl OperationResponse {
+    /// Sets the balances of the pairs the operation touched.
+    pub fn with_balances(mut self, balances: Vec<BalanceResponse>) -> Self {
+        self.balances = balances;
+        self
     }
 }

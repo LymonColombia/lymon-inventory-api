@@ -2,7 +2,7 @@
 
 How to call the inventory API from the LyHost frontend: authentication, the shape of every request and response, and each endpoint available so far, with examples taken from a real run.
 
-Available now: **categories, suppliers, items, locations, and stock per item**. Operations (receipts, transfers, sales…), target quantities, restock, counts and low-stock alerts come in later releases; this guide grows with them.
+Available now: **categories, suppliers, items, locations, stock per item, operations and movements**. Target quantities, restock, counts and low-stock alerts come in later releases; this guide grows with them.
 
 ## 1. Basics
 
@@ -31,7 +31,7 @@ Authorization: Bearer <LyHost access token>
 | --- | --- |
 | `INVENTORY_VIEW` | every `GET` |
 | `INVENTORY_MANAGE` | creating, editing and deleting categories, suppliers, items and locations |
-| `INVENTORY_MOVEMENT_CREATE` | moving stock: operations, restock and counts (coming later) |
+| `INVENTORY_MOVEMENT_CREATE` | moving stock: posting operations (restock and counts coming later) |
 
 - **Scope.** A role scoped to some properties (`PROPERTY`/`UNIT` scope in LyHost) only sees those properties' locations and everything inside them. A location outside the scope answers **404**, as if it didn't exist. The catalog (categories, suppliers, items) is shared by the whole tenant.
 
@@ -323,7 +323,7 @@ The places where stock lives: hotels, rooms, rentals, storerooms, bars. They for
 | `PATCH` | `/v1/locations/{id}` | MANAGE |
 | `DELETE` | `/v1/locations/{id}` | MANAGE |
 
-Hotels, hotel rooms and vacation rentals are created **by lymon-backend**, in step with LyHost (`PUT /v1/locations/by-ref/...`, section 6). The frontend creates the places LyHost doesn't know about, such as storerooms, laundries and bars.
+Hotels, hotel rooms and vacation rentals are created **by lymon-backend**, in step with LyHost (`PUT /v1/locations/by-ref/...`, section 7). The frontend creates the places LyHost doesn't know about, such as storerooms, laundries and bars.
 
 **Create**
 
@@ -403,7 +403,114 @@ PATCH /v1/locations/{roomId}
 | 409 | `LOCATION_HAS_STOCK` | on delete, while it holds stock |
 | 409 | `LOCATION_IS_RESTOCK_SOURCE` | on delete, while other locations restock from it |
 
-## 6. For lymon-backend: service calls
+## 6. Operations and movements
+
+Every change of stock is one **operation** with its lines. Stock never changes any other way.
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| `POST` | `/v1/operations` | MOVE (the service key may post only `SALE`) |
+| `GET` | `/v1/operations` | VIEW |
+| `GET` | `/v1/operations/{id}` | VIEW |
+| `GET` | `/v1/movements` | VIEW |
+
+**Posting an operation**
+
+Send an `Idempotency-Key` header, an operation `type`, and at least one line. An optional `referenceType` and `referenceId` (together, e.g. `"reservation"` and `"881"`) and a `note` say what the movement was for.
+
+| `type` | What it records | Each line sends |
+| --- | --- | --- |
+| `RECEIPT` | stock arrives | `toLocationId` |
+| `ISSUE` | stock leaves and is discarded | `fromLocationId` |
+| `TRANSFER` | stock moves between two places | `fromLocationId` and `toLocationId`, different |
+| `ADJUSTMENT` | loss, damage or a correction | exactly one of `fromLocationId` (decrease) or `toLocationId` (increase), and a `reason` |
+| `SALE` | a guest is charged | `fromLocationId`; the item must be a sellable consumable. `unitPrice` is copied from the item's `salePrice` |
+| `INTERNAL_USE` | amenities, cleaning | `fromLocationId`; the item must be a consumable |
+
+A line is `{ "itemId", "quantity", "fromLocationId"?, "toLocationId"?, "unitCost"?, "reason"? }`. The API builds `RESTOCK` and `COUNT` operations itself in later releases.
+
+```http
+POST /v1/operations
+Idempotency-Key: k1
+{ "type": "TRANSFER", "note": "restock Hab 201", "lines": [
+  { "itemId": "{toalla}", "quantity": "20", "fromLocationId": "{bodega}", "toLocationId": "{hab201}" },
+  { "itemId": "{agua}", "quantity": "10", "fromLocationId": "{bodega}", "toLocationId": "{hab201}" }
+] }
+```
+
+```json
+201
+{
+  "message": "Created",
+  "data": {
+    "id": "01a2b0b8-…",
+    "type": "TRANSFER",
+    "reference": null,
+    "note": "restock Hab 201",
+    "actor": { "id": "…", "email": "staff@lymon.co" },
+    "lines": [
+      {
+        "id": "01a2b0b8-…", "operationId": "01a2b0b8-…", "operationType": "TRANSFER",
+        "type": "TRANSFER", "itemId": "{toalla}", "quantity": "20.000",
+        "fromLocationId": "{bodega}", "toLocationId": "{hab201}",
+        "unitCost": null, "unitPrice": null, "reason": null, "createdAt": "…"
+      }
+    ],
+    "balances": [
+      { "itemId": "{toalla}", "locationId": "{bodega}", "quantity": "40.000" },
+      { "itemId": "{toalla}", "locationId": "{hab201}", "quantity": "20.000" }
+    ],
+    "createdAt": "…"
+  }
+}
+```
+
+`balances` lists the stock of every item and location the operation touched, after the change. An operation applies fully or not at all: if any line would take a location below zero, nothing changes and the answer is 409 `INSUFFICIENT_STOCK` with `details.line` (the 0-based line that failed).
+
+**Repeating a key.** Sending the same `Idempotency-Key` again answers 200 with the first operation and moves no stock. The key is per tenant. `balances` shows the current stock, which may differ from the first answer if stock moved since.
+
+**Errors**
+
+| Status | `code` | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | unknown `type`, missing or malformed field |
+| 400 | `DOMAIN_RULE_VIOLATION` | a line breaks a rule (`details.line`), e.g. a `SALE` of a non-sellable item, or an `ADJUSTMENT` without a reason |
+| 403 | `FORBIDDEN` | no `INVENTORY_MOVEMENT_CREATE`; or a service key posting anything but `SALE` |
+| 404 | `LOCATION_NOT_FOUND` | a location doesn't exist or is outside the user's scope |
+| 409 | `INSUFFICIENT_STOCK` | a line would take a location below zero (`details.line`) |
+
+**Reads**
+
+`GET /v1/operations?type=&referenceType=&referenceId=&from=&to=&page=&limit=` returns a page of operations with their lines, without `balances`. Only operations that touch a location in the user's scope appear; the same rule answers 404 `OPERATION_NOT_FOUND` on `GET /v1/operations/{id}`. `from` and `to` are ISO 8601 timestamps.
+
+`GET /v1/movements?itemId=&locationId=&type=&from=&to=&page=&limit=` returns the ledger lines themselves, newest first. `locationId` matches a movement into or out of that location.
+
+```json
+{
+  "message": "OK",
+  "data": {
+    "items": [
+      {
+        "id": "01a2b0b8-…",
+        "operationId": "01a2b0b8-…",
+        "operationType": "SALE",
+        "type": "SALE",
+        "itemId": "{agua}",
+        "quantity": "1.000",
+        "fromLocationId": "{hab201}",
+        "toLocationId": null,
+        "unitCost": null,
+        "unitPrice": "3500.00",
+        "reason": null,
+        "createdAt": "…"
+      }
+    ],
+    "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
+  }
+}
+```
+
+## 7. For lymon-backend: service calls
 
 lymon-backend calls the API on behalf of a user, with a shared key instead of a token. The frontend never uses this.
 
@@ -414,7 +521,7 @@ X-Actor-Id: <LyHost user uuid the call is made for>
 X-Actor-Email: <that user's email>
 ```
 
-It can call every endpoint, tenant-wide, and the audit log records the user named in the headers. Its main use now is keeping locations in step with LyHost:
+It can call every endpoint, tenant-wide, and the audit log records the user named in the headers; at `POST /v1/operations` it may post only `SALE` operations (guest charges). Its main use now is keeping locations in step with LyHost:
 
 ```http
 PUT /v1/locations/by-ref/lyhost/hotel/{hotelId}
@@ -430,7 +537,7 @@ PUT /v1/locations/by-ref/lyhost/hotel_room/{roomId}
 - `201` the first time a ref is sent, `200` when it updates an existing location (same id).
 - The parent comes from `parentRef` (its LyHost ref) or `parentId`, not both (400). An unknown `parentRef` answers 404 `LOCATION_NOT_FOUND`, so sync the parent first.
 
-## 7. Trying it locally
+## 8. Trying it locally
 
 ```bash
 export DATABASE_URL=postgres://inventory:inventory@localhost:5434/inventory

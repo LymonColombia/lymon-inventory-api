@@ -196,6 +196,27 @@ pub async fn lock_active(
     Ok(row.is_some())
 }
 
+/// The ids that exist among `ids`, share-locking each until the transaction
+/// ends. The caller checks the reach separately.
+pub async fn lock_active_many(
+    db: impl PgExecutor<'_>,
+    tenant: TenantId,
+    ids: &[LocationId],
+) -> Result<Vec<LocationId>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let location_ids: Vec<Uuid> = ids.iter().map(|id| id.0).collect();
+    let found = sqlx::query_scalar!(
+        "SELECT id FROM locations WHERE tenant_id = $1 AND id = ANY($2) AND deleted_at IS NULL FOR SHARE",
+        tenant.0,
+        &location_ids,
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(found.into_iter().map(LocationId).collect())
+}
+
 /// The location, locked until the transaction ends.
 pub async fn find_for_update(
     db: impl PgExecutor<'_>,

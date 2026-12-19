@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO stock_levels (tenant_id, item_id, location_id, quantity)\n                 VALUES ($1, $2, $3, $4)\n                 ON CONFLICT (item_id, location_id) DO UPDATE\n                 SET quantity = stock_levels.quantity + excluded.quantity, updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Numeric"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c1903a13f21ce454d6e814b1aef9f0bbd5d85bc5ec3c85c72d0b4450f613cfd9"
+}
