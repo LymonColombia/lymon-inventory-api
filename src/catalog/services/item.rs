@@ -42,16 +42,20 @@ fn snapshot(item: &Item) -> serde_json::Value {
     })
 }
 
-/// The category and supplier must belong to the tenant and not be deleted.
-/// Both stay share-locked until the transaction ends, so neither can be
-/// deleted while this item starts using it.
+/// A category or supplier the item starts using must belong to the tenant and
+/// not be deleted. It stays share-locked until the transaction ends, so it
+/// cannot be deleted meanwhile. Pass `None` for a reference the item already
+/// had: locking it again could deadlock with that row's delete, which locks
+/// the row before it touches the items.
 async fn check_references(
     conn: &mut PgConnection,
     tenant: TenantId,
-    category: CategoryId,
+    category: Option<CategoryId>,
     supplier: Option<SupplierId>,
 ) -> Result<(), AppError> {
-    if !categories::lock_active(&mut *conn, tenant, category).await? {
+    if let Some(category) = category
+        && !categories::lock_active(&mut *conn, tenant, category).await?
+    {
         return Err(AppError::not_found(
             "CATEGORY_NOT_FOUND",
             "Category not found",
@@ -75,7 +79,13 @@ pub async fn create(
 ) -> Result<Item, AppError> {
     let item = Item::create(principal.tenant_id, input)?;
     let mut tx = pool.begin().await?;
-    check_references(&mut tx, item.tenant_id, item.category_id, item.supplier_id).await?;
+    check_references(
+        &mut tx,
+        item.tenant_id,
+        Some(item.category_id),
+        item.supplier_id,
+    )
+    .await?;
     repo::insert(&mut *tx, &item).await?;
     audit::record(
         &mut tx,
@@ -104,12 +114,20 @@ pub async fn update(
         .await?
         .ok_or_else(not_found)?;
     let before = snapshot(&item);
+    let (old_category, old_supplier) = (item.category_id, item.supplier_id);
     let is_active = request.is_active;
     item.update(request.merge(&item))?;
     if let Some(is_active) = is_active {
         item.is_active = is_active;
     }
-    check_references(&mut tx, item.tenant_id, item.category_id, item.supplier_id).await?;
+    check_references(
+        &mut tx,
+        item.tenant_id,
+        (item.category_id != old_category).then_some(item.category_id),
+        item.supplier_id
+            .filter(|&supplier| Some(supplier) != old_supplier),
+    )
+    .await?;
     repo::update(&mut *tx, &item).await?;
     if let Some((before, after)) = audit::changes(&before, &snapshot(&item)) {
         audit::record(
