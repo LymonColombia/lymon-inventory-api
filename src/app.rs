@@ -14,7 +14,7 @@ use tower_http::{
     trace::{DefaultOnResponse, TraceLayer},
 };
 
-use crate::{catalog, config::Config, health, shared::error::AppError};
+use crate::{catalog, config::Config, health, locations, shared::error::AppError, stock};
 
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
@@ -28,7 +28,10 @@ pub struct AppState {
 
 /// Health checks at the root, and every module under `/v1`.
 pub fn router(state: AppState) -> Router {
-    let v1 = Router::new().merge(catalog::routes::router());
+    let v1 = Router::new()
+        .merge(catalog::routes::router())
+        .merge(locations::routes::router())
+        .merge(stock::routes::router());
 
     Router::new()
         .merge(health::router())

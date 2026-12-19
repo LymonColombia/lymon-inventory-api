@@ -52,7 +52,13 @@ applied, so tests don't share rows and can run in parallel. Doubles in
 Tests that need no database use `common::http::offline_pool()`, which never
 connects; it also shows how the API behaves when Postgres is down.
 
-Route tests sign tokens with `common::http::sign(&claims)`. Start from
+Route tests act as a caller from `common::http`: `owner()` (every permission),
+`caller.colleague(&["INVENTORY_VIEW"])` (tenant-wide), or
+`caller.scoped_colleague(&["INVENTORY_MANAGE"], &["h1"])` (one LyHost property),
+and send `call(method, uri, &caller, body)`. Service-key calls use
+`app_with_service_key(pool)` and `service_call(...)`.
+
+Lower-level tests sign tokens with `common::http::sign(&claims)`. Start from
 `staff_claims()` and add the role assignments the test needs with
 `assignment(&["INVENTORY_MANAGE"], json!({"type": "TENANT"}))`.
 

@@ -260,3 +260,33 @@ fn extreme_timestamps_are_refused_not_a_panic() {
         "Refresh tokens can't be used here"
     );
 }
+
+#[test]
+fn a_service_call_names_its_tenant_and_actor() {
+    use axum::http::HeaderMap;
+
+    let mut config = config();
+    config.service_key = Some("key".into());
+    let mut headers = HeaderMap::new();
+    headers.insert("x-service-key", "key".parse().unwrap());
+    let error = Principal::from_service_headers(&headers, &config).unwrap_err();
+    assert!(matches!(error, AppError::Unauthorized(_)));
+
+    let tenant = uuid::Uuid::now_v7();
+    headers.insert("x-tenant-id", tenant.to_string().parse().unwrap());
+    headers.insert(
+        "x-actor-id",
+        uuid::Uuid::now_v7().to_string().parse().unwrap(),
+    );
+    headers.insert("x-actor-email", "Ops@LyHost.co".parse().unwrap());
+    let service = Principal::from_service_headers(&headers, &config).unwrap();
+    assert!(service.is_service);
+    assert_eq!(service.tenant_id.0, tenant);
+    assert_eq!(service.actor.email, "ops@lyhost.co");
+    assert!(
+        service
+            .require(Permission::Manage)
+            .unwrap()
+            .is_tenant_wide()
+    );
+}
