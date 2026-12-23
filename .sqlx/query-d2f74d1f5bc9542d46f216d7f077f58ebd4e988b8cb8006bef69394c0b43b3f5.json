@@ -1,0 +1,127 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.tenant_id, s.item_id, s.location_id, s.quantity, s.min_stock,\n                s.target_quantity, s.updated_at, i.name AS item_name, l.name AS location_name\n         FROM stock_levels s\n         JOIN items i ON i.tenant_id = s.tenant_id AND i.id = s.item_id\n         JOIN locations l ON l.tenant_id = s.tenant_id AND l.id = s.location_id\n         WHERE s.tenant_id = $1 AND s.location_id = $2 AND l.deleted_at IS NULL\n         ORDER BY lower(i.name), s.item_id\n         LIMIT $3 OFFSET $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_levels",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "item_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_levels",
+            "name": "item_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_levels",
+            "name": "location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "quantity",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "stock_levels",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "min_stock",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "stock_levels",
+            "name": "min_stock"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "target_quantity",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "stock_levels",
+            "name": "target_quantity"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "stock_levels",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "item_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "location_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d2f74d1f5bc9542d46f216d7f077f58ebd4e988b8cb8006bef69394c0b43b3f5"
+}

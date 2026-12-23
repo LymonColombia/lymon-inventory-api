@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT template_id, item_id, target_quantity\n         FROM stock_template_items\n         WHERE tenant_id = $1 AND template_id = ANY($2)\n         ORDER BY template_id, item_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "template_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_template_items",
+            "name": "template_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "item_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_template_items",
+            "name": "item_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "target_quantity",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "stock_template_items",
+            "name": "target_quantity"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "de54976535448328943570643d29d3527b47ea46e09937acd956beef7098760b"
+}

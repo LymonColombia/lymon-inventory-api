@@ -121,61 +121,7 @@ pub async fn create(
         Err(error) => return Err(AppError::from(error)),
     }
 
-    // Deltas: a line's from is negative, its to is positive, applied in
-    // (item_id, location_id) order.
-    let mut deltas: Vec<(ItemId, LocationId, Decimal, usize)> = Vec::new();
-    for (index, line) in operation.lines.iter().enumerate() {
-        if let Some(from) = line.from_location_id {
-            deltas.push((line.item_id, from, -line.quantity, index));
-        }
-        if let Some(to) = line.to_location_id {
-            deltas.push((line.item_id, to, line.quantity, index));
-        }
-    }
-    deltas.sort_by_key(|delta| (delta.0, delta.1));
-    for (item_id, location_id, quantity, line) in deltas {
-        if quantity < Decimal::ZERO {
-            let result = sqlx::query!(
-                "UPDATE stock_levels
-                 SET quantity = quantity - $4, updated_at = now()
-                 WHERE tenant_id = $1 AND item_id = $2 AND location_id = $3 AND quantity >= $4",
-                tenant.0,
-                item_id.0,
-                location_id.0,
-                -quantity,
-            )
-            .execute(&mut *tx)
-            .await?;
-            if result.rows_affected() == 0 {
-                return Err(AppError::InsufficientStock { line });
-            }
-        } else {
-            sqlx::query!(
-                "INSERT INTO stock_levels (tenant_id, item_id, location_id, quantity)
-                 VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (item_id, location_id) DO UPDATE
-                 SET quantity = stock_levels.quantity + excluded.quantity, updated_at = now()",
-                tenant.0,
-                item_id.0,
-                location_id.0,
-                quantity,
-            )
-            .execute(&mut *tx)
-            .await?;
-        }
-    }
-
-    movement_repo::insert(&mut tx, &operation).await?;
-    // Read the operation back so the first answer and a replay are the same
-    // stored rows: the header's timestamp loses its nanoseconds in Postgres.
-    let stored = operation_repo::find_by_id(&mut *tx, tenant, operation.id)
-        .await?
-        .expect("the operation was just inserted");
-    let operation = operation_repo::with_lines(&mut *tx, vec![stored])
-        .await?
-        .into_iter()
-        .next()
-        .expect("with_lines keeps the operation");
+    let operation = apply_operation(&mut tx, tenant, &operation).await?;
     let balances = balances(&mut tx, tenant, &operation).await?;
     tx.commit().await?;
     Ok(PostedOperation {
@@ -215,7 +161,7 @@ async fn replay(
 }
 
 /// Every location the operation's lines touch, without repeats.
-fn touched_locations(operation: &Operation) -> BTreeSet<LocationId> {
+pub(crate) fn touched_locations(operation: &Operation) -> BTreeSet<LocationId> {
     operation
         .lines
         .iter()
@@ -225,7 +171,7 @@ fn touched_locations(operation: &Operation) -> BTreeSet<LocationId> {
 }
 
 /// The current balance of every (item, location) pair the operation touched.
-async fn balances(
+pub(crate) async fn balances(
     db: &mut PgConnection,
     tenant: TenantId,
     operation: &Operation,
@@ -288,7 +234,7 @@ struct BalanceRow {
     quantity: Decimal,
 }
 
-fn is_idempotency_conflict(error: &sqlx::Error) -> bool {
+pub(crate) fn is_idempotency_conflict(error: &sqlx::Error) -> bool {
     match error.as_database_error() {
         Some(db) => {
             db.code().as_deref() == Some("23505")
@@ -298,4 +244,72 @@ fn is_idempotency_conflict(error: &sqlx::Error) -> bool {
         }
         None => false,
     }
+}
+
+pub(crate) async fn apply_operation(
+    db: &mut PgConnection,
+    tenant: TenantId,
+    operation: &Operation,
+) -> Result<Operation, AppError> {
+    let mut deltas: Vec<(ItemId, LocationId, Decimal, usize)> = Vec::new();
+    for (index, line) in operation.lines.iter().enumerate() {
+        if let Some(from) = line.from_location_id {
+            deltas.push((line.item_id, from, -line.quantity, index));
+        }
+        if let Some(to) = line.to_location_id {
+            deltas.push((line.item_id, to, line.quantity, index));
+        }
+    }
+    deltas.sort_by_key(|delta| (delta.0, delta.1));
+    apply_deltas(db, tenant, &deltas).await?;
+    movement_repo::insert(db, operation).await?;
+    // Read the operation back so the first answer and a replay are the same
+    // stored rows: the header's timestamp loses its nanoseconds in Postgres.
+    let stored = operation_repo::find_by_id(&mut *db, tenant, operation.id)
+        .await?
+        .expect("the operation was just inserted");
+    Ok(operation_repo::with_lines(&mut *db, vec![stored])
+        .await?
+        .into_iter()
+        .next()
+        .expect("with_lines keeps the operation"))
+}
+
+async fn apply_deltas(
+    db: &mut PgConnection,
+    tenant: TenantId,
+    deltas: &[(ItemId, LocationId, Decimal, usize)],
+) -> Result<(), AppError> {
+    for (item_id, location_id, quantity, line) in deltas {
+        if *quantity < Decimal::ZERO {
+            let result = sqlx::query!(
+                "UPDATE stock_levels
+                 SET quantity = quantity - $4, updated_at = now()
+                 WHERE tenant_id = $1 AND item_id = $2 AND location_id = $3 AND quantity >= $4",
+                tenant.0,
+                item_id.0,
+                location_id.0,
+                -quantity,
+            )
+            .execute(&mut *db)
+            .await?;
+            if result.rows_affected() == 0 {
+                return Err(AppError::InsufficientStock { line: *line });
+            }
+        } else {
+            sqlx::query!(
+                "INSERT INTO stock_levels (tenant_id, item_id, location_id, quantity)
+                 VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (item_id, location_id) DO UPDATE
+                 SET quantity = stock_levels.quantity + excluded.quantity, updated_at = now()",
+                tenant.0,
+                item_id.0,
+                location_id.0,
+                *quantity,
+            )
+            .execute(&mut *db)
+            .await?;
+        }
+    }
+    Ok(())
 }
