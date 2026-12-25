@@ -398,6 +398,28 @@ struct QuantityRow {
     quantity: Decimal,
 }
 
+pub async fn positive_quantities_at_location(
+    db: impl PgExecutor<'_>,
+    tenant: TenantId,
+    location_id: LocationId,
+) -> Result<Vec<(Uuid, Decimal)>, sqlx::Error> {
+    let rows = sqlx::query_as!(
+        QuantityRow,
+        "SELECT item_id, quantity
+         FROM stock_levels
+         WHERE tenant_id = $1 AND location_id = $2 AND quantity > 0
+         ORDER BY item_id",
+        tenant.0,
+        location_id.0,
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.item_id, row.quantity))
+        .collect())
+}
+
 /// Locks the existing stock rows of these items at these locations, in
 /// `(item_id, location_id)` order, so a restock sees and keeps its stock.
 pub async fn lock_stock_rows(

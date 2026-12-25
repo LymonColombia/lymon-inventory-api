@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE stock_count_lines\n         SET expected_qty = $3, counted_qty = $4\n         WHERE tenant_id = $1 AND count_id = $2 AND item_id = $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Numeric",
+        "Numeric",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c63504298d9260220f753e4ba745b735da0286cc562fe3587e09b7642c9373cb"
+}

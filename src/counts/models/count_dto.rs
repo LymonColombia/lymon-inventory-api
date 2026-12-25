@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::count::{CountLine, CountStatus, StockCount};
+use crate::shared::dto::NamedRef;
 use crate::shared::ids::{CountId, ItemId, LocationId, OperationId};
 
 /// `POST /v1/counts`
@@ -83,4 +84,20 @@ impl From<StockCount> for CountResponse {
             lines: count.lines.into_iter().map(Into::into).collect(),
         }
     }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostCountResponse {
+    /// The posted operation, or `None` when nothing differed.
+    pub operation_id: Option<OperationId>,
+    pub adjustments: Vec<CountAdjustmentResponse>,
+}
+
+/// One counted difference: the signed `counted - expected`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CountAdjustmentResponse {
+    pub item: NamedRef<ItemId>,
+    pub delta: Decimal,
 }
