@@ -2,7 +2,7 @@
 
 How to call the inventory API from the LyHost frontend: authentication, the shape of every request and response, and each endpoint available so far, with examples taken from a real run.
 
-Available now: **categories, suppliers, items, locations, stock per item and per location, target quantities, stock templates, operations and movements, and restock**. Counts and low-stock alerts come in later releases; this guide grows with them.
+Available now: **categories, suppliers, items, locations, stock per item and per location, target quantities, stock templates, operations and movements, restock, and counts**. Low-stock alerts come in a later release; this guide grows with them.
 
 ## 1. Basics
 
@@ -31,7 +31,7 @@ Authorization: Bearer <LyHost access token>
 | --- | --- |
 | `INVENTORY_VIEW` | every `GET` |
 | `INVENTORY_MANAGE` | creating, editing and deleting categories, suppliers, items and locations; setting target quantities and managing stock templates |
-| `INVENTORY_MOVEMENT_CREATE` | moving stock: posting operations and restocking (counts coming later) |
+| `INVENTORY_MOVEMENT_CREATE` | moving stock: posting operations, restocking and counts |
 
 - **Scope.** A role scoped to some properties (`PROPERTY`/`UNIT` scope in LyHost) only sees those properties' locations and everything inside them. A location outside the scope answers **404**, as if it didn't exist. The catalog (categories, suppliers, items) is shared by the whole tenant.
 
@@ -323,7 +323,7 @@ The places where stock lives: hotels, rooms, rentals, storerooms, bars. They for
 | `PATCH` | `/v1/locations/{id}` | MANAGE |
 | `DELETE` | `/v1/locations/{id}` | MANAGE |
 
-Hotels, hotel rooms and vacation rentals are created **by lymon-backend**, in step with LyHost (`PUT /v1/locations/by-ref/...`, section 8). The frontend creates the places LyHost doesn't know about, such as storerooms, laundries and bars.
+Hotels, hotel rooms and vacation rentals are created **by lymon-backend**, in step with LyHost (`PUT /v1/locations/by-ref/...`, section 9). The frontend creates the places LyHost doesn't know about, such as storerooms, laundries and bars.
 
 **Create**
 
@@ -427,7 +427,7 @@ Send an `Idempotency-Key` header, an operation `type`, and at least one line. An
 | `SALE` | a guest is charged | `fromLocationId`; the item must be a sellable consumable. `unitPrice` is copied from the item's `salePrice` |
 | `INTERNAL_USE` | amenities, cleaning | `fromLocationId`; the item must be a consumable |
 
-A line is `{ "itemId", "quantity", "fromLocationId"?, "toLocationId"?, "unitCost"?, "reason"? }`. `RESTOCK` operations are built by `POST /v1/locations/{id}/restock` (section 7); the API builds `COUNT` operations itself in a later release.
+A line is `{ "itemId", "quantity", "fromLocationId"?, "toLocationId"?, "unitCost"?, "reason"? }`. `RESTOCK` operations are built by `POST /v1/locations/{id}/restock` (section 7); `COUNT` operations are built by `POST /v1/counts/{id}/post` (section 8).
 
 ```http
 POST /v1/operations
@@ -584,7 +584,37 @@ It answers 201 with `{ id, name, description, items: [{ itemId, targetQuantity }
 
 `POST /v1/locations/{id}/restock` uses the same source rules and sends an `Idempotency-Key`. It moves only lines with `toMove > 0` as a `RESTOCK` operation (each line a `TRANSFER` from source to destination), leaving the rest. `201` answers `{ operation, lines }`; `operation` carries the moved lines and `balances`, and `lines` is the preview after the move. When nothing can move it answers `200` with `operation: null` and the same lines, writing no operation or movement and claiming no key. Repeating a key returns the stored operation with `200`; a key used by another operation type answers 409 `IDEMPOTENCY_KEY_TAKEN`. Restock writes no audit row: the operation and its movements are the record.
 
-## 8. For lymon-backend: service calls
+## 8. Counts
+
+Counts are physical counts of one location: open a count with the expected quantities (the current positive stock), record the counted quantities, then post or cancel it.
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| `POST` | `/v1/counts` | MOVE |
+| `GET` | `/v1/counts` | VIEW |
+| `GET` | `/v1/counts/{id}` | VIEW |
+| `PUT` | `/v1/counts/{id}/lines` | MOVE |
+| `POST` | `/v1/counts/{id}/post` | MOVE |
+| `POST` | `/v1/counts/{id}/cancel` | MOVE |
+
+**Open**: `POST /v1/counts` takes `{ "locationId": "…" }` and answers 201 with a count in status `OPEN`. The expected quantities are the current positive stock of the location: only rows with a quantity above 0 become lines, and a location without stock gives an empty `lines` array. A duplicate open on a location answers **409 `COUNT_ALREADY_OPEN`**; a missing or out-of-scope location answers 404 `LOCATION_NOT_FOUND`.
+
+```http
+POST /v1/counts
+{ "locationId": "{roomId}" }
+```
+
+**List and get**: `GET /v1/counts` takes `locationId` and `status` filters plus the page (`?page=`, `?limit=`), ordered by `created_at` descending then id, and includes each count's lines. `GET /v1/counts/{id}` answers one count with its lines. A count is visible when its location is in the caller's scope; a missing or out-of-scope count answers 404 `COUNT_NOT_FOUND`.
+
+**Record lines**: `PUT /v1/counts/{id}/lines` takes `{ "lines": [{ "itemId": "…", "countedQty": "2.000" }] }`. Each item's `expectedQty` becomes its current on-hand quantity in the same transaction, so a movement before counting is not taken off twice. An item that was not expected is added with `expectedQty: "0"`. A line's `difference` is `countedQty - expectedQty`, once counted. Empty lines, a repeated item or an unknown item answer 400 `DOMAIN_RULE_VIOLATION` with `details.line`; negative or too many decimals answer 400 `VALIDATION_ERROR`. A count that is not open answers 400 `DOMAIN_RULE_VIOLATION`. An unchanged request writes nothing and adds no audit row.
+
+**Post**: `POST /v1/counts/{id}/post` answers 200 with `{ operationId, adjustments }`. `delta` is the signed `countedQty - expectedQty`, and only non-zero differences are listed, each with `item: { id, name }`. When nothing differed, `operationId` is null, no operation or movement is created, and the count is marked `POSTED` with `postedAt`. Otherwise one `COUNT` operation is created with `ADJUSTMENT` lines (each with `reason: "count"`) and applied to the stock, so `stock_levels` move by the delta; the count is posted with its `operationId` and `postedAt`. A count that is not open answers 400 `DOMAIN_RULE_VIOLATION`; a missing or out-of-scope count answers 404 `COUNT_NOT_FOUND`.
+
+**Cancel**: `POST /v1/counts/{id}/cancel` answers 200 with the count in status `CANCELLED`. The lines are frozen: recording lines on a cancelled count answers 400 `DOMAIN_RULE_VIOLATION`. Cancelling twice also answers 400 `DOMAIN_RULE_VIOLATION`; a missing or out-of-scope count answers 404 `COUNT_NOT_FOUND`.
+
+Every write adds one audit row for the count (entity `STOCK_COUNT`): `STOCK_COUNT_OPENED`, `STOCK_COUNT_LINES_RECORDED`, `STOCK_COUNT_POSTED` and `STOCK_COUNT_CANCELLED`, with the changed fields only.
+
+## 9. For lymon-backend: service calls
 
 lymon-backend calls the API on behalf of a user, with a shared key instead of a token. The frontend never uses this.
 
@@ -611,7 +641,7 @@ PUT /v1/locations/by-ref/lyhost/hotel_room/{roomId}
 - `201` the first time a ref is sent, `200` when it updates an existing location (same id).
 - The parent comes from `parentRef` (its LyHost ref) or `parentId`, not both (400). An unknown `parentRef` answers 404 `LOCATION_NOT_FOUND`, so sync the parent first.
 
-## 9. Trying it locally
+## 10. Trying it locally
 
 ```bash
 export DATABASE_URL=postgres://inventory:inventory@localhost:5434/inventory
