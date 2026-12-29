@@ -32,7 +32,7 @@ pub fn router() -> Router<AppState> {
 }
 
 /// The `Idempotency-Key` header, trimmed; empty means absent.
-fn idempotency_key(headers: &HeaderMap) -> Option<String> {
+pub fn idempotency_key(headers: &HeaderMap) -> Option<String> {
     headers
         .get("idempotency-key")
         .and_then(|value| value.to_str().ok())

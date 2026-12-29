@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\"\n         FROM stock_levels s\n         JOIN locations l ON l.tenant_id = s.tenant_id AND l.id = s.location_id\n         WHERE s.tenant_id = $1 AND s.location_id = $2 AND l.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9e933a1407581093f73cb22825e3c0ef9ce5b8dbeb7459855b82e506bc9bba71"
+}

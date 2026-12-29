@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO stock_template_items (tenant_id, template_id, item_id, target_quantity)\n             VALUES ($1, $2, $3, $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Numeric"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f4afe89eb6eda4986c4ef16725ba3e0678eb56f5ebb9435bd2d72aa8cda3f3b7"
+}

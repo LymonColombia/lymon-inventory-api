@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT item_id\n         FROM stock_levels\n         WHERE tenant_id = $1 AND location_id = ANY($2) AND item_id = ANY($3)\n         ORDER BY item_id, location_id\n         FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "item_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "stock_levels",
+            "name": "item_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "225a3f8554a1b21b62055ab8a32b98b8d5fc58196fc71f20d347c8e695e7ac8a"
+}

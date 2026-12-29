@@ -2,7 +2,7 @@
 
 How to call the inventory API from the LyHost frontend: authentication, the shape of every request and response, and each endpoint available so far, with examples taken from a real run.
 
-Available now: **categories, suppliers, items, locations, stock per item, operations and movements**. Target quantities, restock, counts and low-stock alerts come in later releases; this guide grows with them.
+Available now: **categories, suppliers, items, locations, stock per item and per location, target quantities, stock templates, operations and movements, and restock**. Counts and low-stock alerts come in later releases; this guide grows with them.
 
 ## 1. Basics
 
@@ -30,8 +30,8 @@ Authorization: Bearer <LyHost access token>
 | Permission | Allows |
 | --- | --- |
 | `INVENTORY_VIEW` | every `GET` |
-| `INVENTORY_MANAGE` | creating, editing and deleting categories, suppliers, items and locations |
-| `INVENTORY_MOVEMENT_CREATE` | moving stock: posting operations (restock and counts coming later) |
+| `INVENTORY_MANAGE` | creating, editing and deleting categories, suppliers, items and locations; setting target quantities and managing stock templates |
+| `INVENTORY_MOVEMENT_CREATE` | moving stock: posting operations and restocking (counts coming later) |
 
 - **Scope.** A role scoped to some properties (`PROPERTY`/`UNIT` scope in LyHost) only sees those properties' locations and everything inside them. A location outside the scope answers **404**, as if it didn't exist. The catalog (categories, suppliers, items) is shared by the whole tenant.
 
@@ -323,7 +323,7 @@ The places where stock lives: hotels, rooms, rentals, storerooms, bars. They for
 | `PATCH` | `/v1/locations/{id}` | MANAGE |
 | `DELETE` | `/v1/locations/{id}` | MANAGE |
 
-Hotels, hotel rooms and vacation rentals are created **by lymon-backend**, in step with LyHost (`PUT /v1/locations/by-ref/...`, section 7). The frontend creates the places LyHost doesn't know about, such as storerooms, laundries and bars.
+Hotels, hotel rooms and vacation rentals are created **by lymon-backend**, in step with LyHost (`PUT /v1/locations/by-ref/...`, section 8). The frontend creates the places LyHost doesn't know about, such as storerooms, laundries and bars.
 
 **Create**
 
@@ -427,7 +427,7 @@ Send an `Idempotency-Key` header, an operation `type`, and at least one line. An
 | `SALE` | a guest is charged | `fromLocationId`; the item must be a sellable consumable. `unitPrice` is copied from the item's `salePrice` |
 | `INTERNAL_USE` | amenities, cleaning | `fromLocationId`; the item must be a consumable |
 
-A line is `{ "itemId", "quantity", "fromLocationId"?, "toLocationId"?, "unitCost"?, "reason"? }`. The API builds `RESTOCK` and `COUNT` operations itself in later releases.
+A line is `{ "itemId", "quantity", "fromLocationId"?, "toLocationId"?, "unitCost"?, "reason"? }`. `RESTOCK` operations are built by `POST /v1/locations/{id}/restock` (section 7); the API builds `COUNT` operations itself in a later release.
 
 ```http
 POST /v1/operations
@@ -510,7 +510,81 @@ Idempotency-Key: k1
 }
 ```
 
-## 7. For lymon-backend: service calls
+## 7. Targets, stock templates and restock
+
+Targets and `minStock` live on each location's stock level. They never change `quantity`; only operations do.
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| `GET` | `/v1/locations/{id}/stock?includeDescendants=` | VIEW |
+| `PUT` | `/v1/locations/{id}/targets` | MANAGE |
+| `GET` | `/v1/stock-templates` | VIEW |
+| `POST` | `/v1/stock-templates` | MANAGE |
+| `POST` | `/v1/stock-templates/{id}/apply` | MANAGE |
+| `GET` | `/v1/locations/{id}/restock-preview` | VIEW |
+| `POST` | `/v1/locations/{id}/restock` | MOVE |
+
+**Location stock**
+
+`GET /v1/locations/{id}/stock` pages the levels at one location, sorted by item name. With `includeDescendants=true` it adds up the stock of the location and everything inside it per item: `quantity` and `targetQuantity` are summed, `minStock` is `null`, `updatedAt` is the latest write, and `location` is the queried location. A scoped caller only sees locations in scope; a missing or out-of-scope location answers 404 `LOCATION_NOT_FOUND`.
+
+**Targets**
+
+`PUT /v1/locations/{id}/targets` sets the thresholds for one or more items:
+
+```http
+PUT /v1/locations/{roomId}/targets
+{ "lines": [
+  { "itemId": "{toalla}", "targetQuantity": "5", "minStock": "1" },
+  { "itemId": "{agua}", "targetQuantity": "4", "minStock": null }
+] }
+```
+
+`targetQuantity` and `minStock` are optional: send `null` (or leave the field out) to clear one. `quantity` is untouched; a missing level is created with quantity 0. It answers the resulting levels, sorted by item name and id. Unchanged lines write nothing and add no audit row. Errors: 400 `DOMAIN_RULE_VIOLATION` for empty lines, a repeated item or an unknown item (`details.line`); 400 `VALIDATION_ERROR` for negative or malformed quantities; 404 `LOCATION_NOT_FOUND` outside scope.
+
+**Stock templates**
+
+A template is a reusable set of item targets, such as "Standard room".
+
+```http
+POST /v1/stock-templates
+{ "name": "Standard room", "description": "Towels and water", "items": [
+  { "itemId": "{toalla}", "targetQuantity": "4" },
+  { "itemId": "{agua}", "targetQuantity": "2" }
+] }
+```
+
+It answers 201 with `{ id, name, description, items: [{ itemId, targetQuantity }], createdAt, updatedAt }`; a duplicate name, ignoring case, answers 409 `STOCK_TEMPLATE_NAME_TAKEN`. At least one item is required; unknowns answer 400 `DOMAIN_RULE_VIOLATION` with `details.line`.
+
+`GET /v1/stock-templates` pages by name. `POST /v1/stock-templates/{id}/apply` takes `{ "locationIds": ["…"] }` and copies each item's `targetQuantity` to every location in the caller's scope, preserving `quantity` and `minStock` (repeated ids are applied once). It answers the resulting levels, sorted by location name, location id, item name and item id. A missing template answers 404 `STOCK_TEMPLATE_NOT_FOUND`; a location outside scope or missing answers 404 `LOCATION_NOT_FOUND`.
+
+**Restock preview**
+
+`GET /v1/locations/{id}/restock-preview` writes nothing. It answers the destination and its source, and one line for every item whose `targetQuantity` is above `quantity`:
+
+```json
+{
+  "message": "OK",
+  "data": {
+    "location": { "id": "…", "name": "Hab 201" },
+    "source": { "id": "…", "name": "Bodega" },
+    "lines": [
+      { "item": { "id": "…", "name": "Toalla" }, "quantity": "1.000", "targetQuantity": "5.000",
+        "shortage": "4.000", "available": "40.000", "toMove": "4.000" },
+      { "item": { "id": "…", "name": "Agua" }, "quantity": "1.000", "targetQuantity": "5.000",
+        "shortage": "4.000", "available": "0", "toMove": "0" }
+    ]
+  }
+}
+```
+
+`shortage` is `targetQuantity - quantity`; `available` is what the source holds; `toMove` is `min(shortage, available)`. Lines with `toMove: "0"` are still listed. The source is `restockFromLocationId` if set, else the parent; `POST /restock` can send `{ "sourceLocationId": "…" }` to override it. No source, or the destination as its own source, answers 400 `DOMAIN_RULE_VIOLATION`. A missing or out-of-scope destination or source answers 404 `LOCATION_NOT_FOUND`.
+
+**Restock**
+
+`POST /v1/locations/{id}/restock` uses the same source rules and sends an `Idempotency-Key`. It moves only lines with `toMove > 0` as a `RESTOCK` operation (each line a `TRANSFER` from source to destination), leaving the rest. `201` answers `{ operation, lines }`; `operation` carries the moved lines and `balances`, and `lines` is the preview after the move. When nothing can move it answers `200` with `operation: null` and the same lines, writing no operation or movement and claiming no key. Repeating a key returns the stored operation with `200`; a key used by another operation type answers 409 `IDEMPOTENCY_KEY_TAKEN`. Restock writes no audit row: the operation and its movements are the record.
+
+## 8. For lymon-backend: service calls
 
 lymon-backend calls the API on behalf of a user, with a shared key instead of a token. The frontend never uses this.
 
@@ -537,7 +611,7 @@ PUT /v1/locations/by-ref/lyhost/hotel_room/{roomId}
 - `201` the first time a ref is sent, `200` when it updates an existing location (same id).
 - The parent comes from `parentRef` (its LyHost ref) or `parentId`, not both (400). An unknown `parentRef` answers 404 `LOCATION_NOT_FOUND`, so sync the parent first.
 
-## 8. Trying it locally
+## 9. Trying it locally
 
 ```bash
 export DATABASE_URL=postgres://inventory:inventory@localhost:5434/inventory

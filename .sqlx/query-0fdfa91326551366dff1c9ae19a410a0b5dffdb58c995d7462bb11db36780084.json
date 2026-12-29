@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO stock_levels (tenant_id, item_id, location_id, quantity, min_stock, target_quantity)\n             VALUES ($1, $2, $3, 0, $4, $5)\n             ON CONFLICT (item_id, location_id) DO UPDATE\n             SET min_stock = EXCLUDED.min_stock,\n                 target_quantity = EXCLUDED.target_quantity,\n                 updated_at = CASE WHEN stock_levels.min_stock IS DISTINCT FROM EXCLUDED.min_stock\n                                        OR stock_levels.target_quantity IS DISTINCT FROM EXCLUDED.target_quantity\n                                    THEN now() ELSE stock_levels.updated_at END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Numeric",
+        "Numeric"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0fdfa91326551366dff1c9ae19a410a0b5dffdb58c995d7462bb11db36780084"
+}

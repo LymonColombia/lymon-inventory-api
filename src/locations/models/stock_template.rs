@@ -35,6 +35,11 @@ impl StockTemplate {
         description: Option<String>,
         items: Vec<StockTemplateItem>,
     ) -> Result<Self, DomainError> {
+        if items.is_empty() {
+            return Err(DomainError::rule(
+                "A stock template needs at least one item",
+            ));
+        }
         let mut seen = HashSet::new();
         for (index, item) in items.iter().enumerate() {
             validate::positive_quantity(item.target_quantity, "Target quantity").map_err(|e| {
