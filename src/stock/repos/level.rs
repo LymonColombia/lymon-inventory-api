@@ -446,3 +446,56 @@ pub async fn lock_stock_rows(
     .await?;
     Ok(())
 }
+
+/// The levels at or below their own low-stock threshold: a level has one
+/// when `min_stock` is set and `quantity <= min_stock`. Scoped to the
+/// caller's reach and, when given, to one location.
+pub async fn list_low_stock(
+    db: impl PgExecutor<'_> + Copy,
+    tenant: TenantId,
+    reach: &Reach,
+    location_id: Option<LocationId>,
+    page: PageRequest,
+) -> Result<(Vec<LevelView>, u64), sqlx::Error> {
+    let reached = reach.ids();
+    let rows = sqlx::query_as!(
+        ViewRow,
+        "SELECT s.tenant_id, s.item_id, s.location_id, s.quantity, s.min_stock,
+                s.target_quantity, s.updated_at, i.name AS item_name, l.name AS location_name
+         FROM stock_levels s
+         JOIN items i ON i.tenant_id = s.tenant_id AND i.id = s.item_id
+         JOIN locations l ON l.tenant_id = s.tenant_id AND l.id = s.location_id
+         WHERE s.tenant_id = $1 AND s.min_stock IS NOT NULL AND s.quantity <= s.min_stock
+           AND l.deleted_at IS NULL AND i.deleted_at IS NULL
+           AND ($2::uuid[] IS NULL OR s.location_id = ANY($2))
+           AND ($3::uuid IS NULL OR s.location_id = $3)
+         ORDER BY lower(l.name), l.id, lower(i.name), s.item_id
+         LIMIT $4 OFFSET $5",
+        tenant.0,
+        reached.as_deref(),
+        location_id.map(|id| id.0),
+        page.limit(),
+        page.offset(),
+    )
+    .fetch_all(db)
+    .await?;
+    let total = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!"
+         FROM stock_levels s
+         JOIN items i ON i.tenant_id = s.tenant_id AND i.id = s.item_id
+         JOIN locations l ON l.tenant_id = s.tenant_id AND l.id = s.location_id
+         WHERE s.tenant_id = $1 AND s.min_stock IS NOT NULL AND s.quantity <= s.min_stock
+           AND l.deleted_at IS NULL AND i.deleted_at IS NULL
+           AND ($2::uuid[] IS NULL OR s.location_id = ANY($2))
+           AND ($3::uuid IS NULL OR s.location_id = $3)"#,
+        tenant.0,
+        reached.as_deref(),
+        location_id.map(|id| id.0),
+    )
+    .fetch_one(db)
+    .await?;
+    Ok((
+        rows.into_iter().map(LevelView::from).collect(),
+        total.try_into().unwrap_or(0),
+    ))
+}

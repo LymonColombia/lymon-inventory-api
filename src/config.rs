@@ -13,6 +13,17 @@ pub struct Config {
     /// Shared key the LyHost backend sends as `X-Service-Key`. Unset turns
     /// service calls off.
     pub service_key: Option<String>,
+    /// The webhook the outbox dispatcher POSTs to. Unset turns the
+    /// dispatcher off.
+    pub webhook: Option<WebhookConfig>,
+}
+
+/// Where the outbox dispatcher delivers webhook events, and the HMAC
+/// secret it signs them with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebhookConfig {
+    pub url: String,
+    pub secret: String,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -68,7 +79,36 @@ impl Config {
             service_key: get("SERVICE_KEY")
                 .map(|key| key.trim().to_string())
                 .filter(|key| !key.is_empty()),
+            webhook: read_webhook(get)?,
         })
+    }
+}
+
+fn read_webhook(
+    get: impl Fn(&str) -> Option<String>,
+) -> Result<Option<WebhookConfig>, ConfigError> {
+    let url = get("LYHOST_WEBHOOK_URL").filter(|value| !value.trim().is_empty());
+    let secret = get("LYHOST_WEBHOOK_SECRET").filter(|value| !value.trim().is_empty());
+    match (url, secret) {
+        (None, None) => Ok(None),
+        (Some(_), None) => Err(ConfigError::Missing("LYHOST_WEBHOOK_SECRET")),
+        (None, Some(_)) => Err(ConfigError::Missing("LYHOST_WEBHOOK_URL")),
+        (Some(url), Some(secret)) => {
+            let parsed = reqwest::Url::parse(&url).map_err(|_| ConfigError::Invalid {
+                name: "LYHOST_WEBHOOK_URL",
+                value: url.clone(),
+            })?;
+            if !matches!(parsed.scheme(), "http" | "https") {
+                return Err(ConfigError::Invalid {
+                    name: "LYHOST_WEBHOOK_URL",
+                    value: url.clone(),
+                });
+            }
+            Ok(Some(WebhookConfig {
+                url: url.trim().to_string(),
+                secret: secret.trim().to_string(),
+            }))
+        }
     }
 }
 

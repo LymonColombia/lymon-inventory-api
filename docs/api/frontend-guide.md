@@ -2,7 +2,7 @@
 
 How to call the inventory API from the LyHost frontend: authentication, the shape of every request and response, and each endpoint available so far, with examples taken from a real run.
 
-Available now: **categories, suppliers, items, locations, stock per item and per location, target quantities, stock templates, operations and movements, restock, and counts**. Low-stock alerts come in a later release; this guide grows with them.
+Available now: **categories, suppliers, items, locations, stock per item and per location, target quantities, stock templates, operations and movements, restock, counts, and low-stock alerts**.
 
 ## 1. Basics
 
@@ -323,7 +323,7 @@ The places where stock lives: hotels, rooms, rentals, storerooms, bars. They for
 | `PATCH` | `/v1/locations/{id}` | MANAGE |
 | `DELETE` | `/v1/locations/{id}` | MANAGE |
 
-Hotels, hotel rooms and vacation rentals are created **by lymon-backend**, in step with LyHost (`PUT /v1/locations/by-ref/...`, section 9). The frontend creates the places LyHost doesn't know about, such as storerooms, laundries and bars.
+Hotels, hotel rooms and vacation rentals are created **by lymon-backend**, in step with LyHost (`PUT /v1/locations/by-ref/...`, section 10). The frontend creates the places LyHost doesn't know about, such as storerooms, laundries and bars.
 
 **Create**
 
@@ -614,7 +614,44 @@ POST /v1/counts
 
 Every write adds one audit row for the count (entity `STOCK_COUNT`): `STOCK_COUNT_OPENED`, `STOCK_COUNT_LINES_RECORDED`, `STOCK_COUNT_POSTED` and `STOCK_COUNT_CANCELLED`, with the changed fields only.
 
-## 9. For lymon-backend: service calls
+## 9. Low-stock alerts
+
+`GET /v1/alerts/low-stock` lists the stock levels in each location that reached their own low-stock threshold. It requires View.
+
+A level is listed when its `minStock` is set and its `quantity` is at or below it. Levels without a threshold, above their threshold, or in deleted locations or items are left out. It takes an optional `locationId` to filter one location, plus the page (`?page=`, `?limit=`); results are ordered by location name, location id, item name and item id. A missing, deleted or out-of-scope `locationId` answers 404 `LOCATION_NOT_FOUND`, and the list is limited to locations in the caller's scope.
+
+Each row is a `StockLevelResponse`: `item: { id, name }`, `location: { id, name }`, `quantity`, `targetQuantity`, `minStock`, `shortage` and `lowStock` (`true` for every alert row):
+
+```http
+GET /v1/alerts/low-stock?locationId={roomId}&page=1&limit=20
+```
+
+```json
+{
+  "message": "OK",
+  "data": {
+    "items": [
+      {
+        "item": { "id": "{agua}", "name": "Agua 600ml" },
+        "location": { "id": "{roomId}", "name": "Hab 201" },
+        "quantity": "1.000",
+        "targetQuantity": "4.000",
+        "minStock": "2.000",
+        "shortage": "3.000",
+        "lowStock": true,
+        "updatedAt": "2026-12-19T17:25:09.955070Z"
+      }
+    ],
+    "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
+  }
+}
+```
+
+These are **per-location** thresholds (`stock_levels.min_stock`, set with `PUT /v1/locations/{id}/targets`). The item's own `minStock` compares with its total across every location and drives `lowStock` on `/v1/items`.
+
+**Outbox webhook.** When an operation, restock or count post moves stock from above a threshold to at or below it, the API records a `LOW_STOCK_CROSSED` event in the same transaction: one with `threshold: "LOCATION"` (plus `locationId`) for a level threshold and one with `threshold: "ITEM_TOTAL"` for an item with `minStock` above 0, each with `itemId`, `quantity` and `minStock` as decimal strings. Moving above the threshold, replays and failed operations emit nothing. A transfer leaves the item total unchanged, so it can only cross a location threshold at the source. If `LYHOST_WEBHOOK_URL` and `LYHOST_WEBHOOK_SECRET` are set, a background dispatcher POSTs each pending event to the URL as `{ eventId, type, tenantId, occurredAt, data }` with `X-Signature` set to the lowercase hex HMAC-SHA256 of the raw body using the secret. 2xx marks it delivered; 4xx other than 408 and 429 is rejected immediately; other failures retry with 2, 4, 8… second backoff capped at one hour, giving up after 20 attempts.
+
+## 10. For lymon-backend: service calls
 
 lymon-backend calls the API on behalf of a user, with a shared key instead of a token. The frontend never uses this.
 
@@ -641,12 +678,14 @@ PUT /v1/locations/by-ref/lyhost/hotel_room/{roomId}
 - `201` the first time a ref is sent, `200` when it updates an existing location (same id).
 - The parent comes from `parentRef` (its LyHost ref) or `parentId`, not both (400). An unknown `parentRef` answers 404 `LOCATION_NOT_FOUND`, so sync the parent first.
 
-## 10. Trying it locally
+## 11. Trying it locally
 
 ```bash
 export DATABASE_URL=postgres://inventory:inventory@localhost:5434/inventory
 docker compose up -d && cargo sqlx migrate run
 LYHOST_JWT_SECRET=dev-secret SERVICE_KEY=dev-key cargo run
 ```
+
+Set both `LYHOST_WEBHOOK_URL` and `LYHOST_WEBHOOK_SECRET` to enable the outbox dispatcher; leave both unset (or blank) to keep it off.
 
 Then call it with a LyHost token signed with `dev-secret`, or with the service-key headers above (`X-Service-Key: dev-key` and any tenant and actor UUIDs). `GET /health` needs no auth.

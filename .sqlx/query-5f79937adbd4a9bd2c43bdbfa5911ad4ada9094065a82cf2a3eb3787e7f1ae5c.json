@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT quantity, min_stock\n         FROM stock_levels\n         WHERE tenant_id = $1 AND item_id = $2 AND location_id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "quantity",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "stock_levels",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "min_stock",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "stock_levels",
+            "name": "min_stock"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "5f79937adbd4a9bd2c43bdbfa5911ad4ada9094065a82cf2a3eb3787e7f1ae5c"
+}

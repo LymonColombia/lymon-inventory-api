@@ -22,6 +22,7 @@ use crate::{
             operation_dto::PostOperationRequest,
         },
         repos::{movement as movement_repo, operation as operation_repo},
+        services::low_stock,
     },
 };
 
@@ -263,6 +264,7 @@ pub(crate) async fn apply_operation(
     deltas.sort_by_key(|delta| (delta.0, delta.1));
     apply_deltas(db, tenant, &deltas).await?;
     movement_repo::insert(db, operation).await?;
+    low_stock::record_crossings(&mut *db, tenant, operation).await?;
     // Read the operation back so the first answer and a replay are the same
     // stored rows: the header's timestamp loses its nanoseconds in Postgres.
     let stored = operation_repo::find_by_id(&mut *db, tenant, operation.id)

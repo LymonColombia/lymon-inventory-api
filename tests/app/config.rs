@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use lymon_inventory_api::config::{Config, ConfigError};
+use lymon_inventory_api::config::{Config, ConfigError, WebhookConfig};
 
 fn load(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
     let vars: HashMap<String, String> = vars
@@ -105,4 +105,68 @@ fn trims_the_service_key_like_its_header() {
     let mut vars = REQUIRED.to_vec();
     vars.push(("SERVICE_KEY", "   "));
     assert_eq!(load(&vars).unwrap().service_key, None);
+}
+
+#[test]
+fn webhook_absent_by_default() {
+    let config = load(&REQUIRED).unwrap();
+    assert!(config.webhook.is_none());
+}
+
+#[test]
+fn reads_the_webhook_pair() {
+    let mut vars = REQUIRED.to_vec();
+    vars.push(("LYHOST_WEBHOOK_URL", "https://lyhost.co/hooks"));
+    vars.push(("LYHOST_WEBHOOK_SECRET", "s3cret"));
+    let config = load(&vars).unwrap();
+    assert_eq!(
+        config.webhook,
+        Some(WebhookConfig {
+            url: "https://lyhost.co/hooks".into(),
+            secret: "s3cret".into(),
+        })
+    );
+}
+
+#[test]
+fn a_webhook_half_is_missing() {
+    let mut vars = REQUIRED.to_vec();
+    vars.push(("LYHOST_WEBHOOK_URL", "https://lyhost.co/hooks"));
+    assert_eq!(
+        load(&vars).unwrap_err(),
+        ConfigError::Missing("LYHOST_WEBHOOK_SECRET")
+    );
+    let mut vars = REQUIRED.to_vec();
+    vars.push(("LYHOST_WEBHOOK_SECRET", "s"));
+    assert_eq!(
+        load(&vars).unwrap_err(),
+        ConfigError::Missing("LYHOST_WEBHOOK_URL")
+    );
+}
+
+#[test]
+fn a_blank_webhook_half_is_missing() {
+    let mut vars = REQUIRED.to_vec();
+    vars.push(("LYHOST_WEBHOOK_URL", " "));
+    assert_eq!(load(&vars).unwrap().webhook, None);
+    let mut vars = REQUIRED.to_vec();
+    vars.push(("LYHOST_WEBHOOK_URL", "https://lyhost.co/hooks"));
+    vars.push(("LYHOST_WEBHOOK_SECRET", " "));
+    assert_eq!(
+        load(&vars).unwrap_err(),
+        ConfigError::Missing("LYHOST_WEBHOOK_SECRET")
+    );
+}
+
+#[test]
+fn an_invalid_webhook_url_stops_startup() {
+    for url in ["ftp://lyhost.co", "not a url", "https://"] {
+        let mut vars = REQUIRED.to_vec();
+        vars.push(("LYHOST_WEBHOOK_URL", url));
+        vars.push(("LYHOST_WEBHOOK_SECRET", "s"));
+        assert!(
+            matches!(load(&vars), Err(ConfigError::Invalid { name: n, .. }) if n == "LYHOST_WEBHOOK_URL"),
+            "{url}"
+        );
+    }
 }
