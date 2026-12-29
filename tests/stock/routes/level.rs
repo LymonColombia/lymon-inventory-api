@@ -560,6 +560,9 @@ async fn set_targets_skips_writes_and_audits_when_unchanged(pool: PgPool) {
     assert!(after.get("quantity").is_none());
     assert!(before.get("minStock").is_none());
     assert!(after.get("minStock").is_none());
+    // A location has many levels: the row still says which item changed.
+    assert_eq!(before["item"]["id"], item.to_string());
+    assert_eq!(after["item"]["id"], item.to_string());
 }
 
 #[sqlx::test]

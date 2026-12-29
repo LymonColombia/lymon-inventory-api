@@ -65,6 +65,7 @@ async fn location_stock(
     Query(query): Query<LocationStockQuery>,
     Query(page): Query<PageParams>,
 ) -> Result<ApiResponse<Page<StockLevelResponse>>, AppError> {
+    principal.require(Permission::View)?;
     let include_descendants = query.include_descendants.unwrap_or(false);
     let page = page.resolve()?;
     let (views, total) =

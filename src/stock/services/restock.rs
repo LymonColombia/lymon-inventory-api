@@ -70,6 +70,11 @@ pub async fn create(
     idempotency_key: Option<String>,
 ) -> Result<PostedRestock, AppError> {
     let scope = principal.require(Permission::Move)?;
+    if principal.is_service {
+        return Err(AppError::Forbidden(
+            "A service key may only post SALE operations".into(),
+        ));
+    }
     let tenant = principal.tenant_id;
     let mut tx = pool.begin().await?;
 
@@ -88,7 +93,10 @@ pub async fn create(
     let shortage_rows = repo::restock_line_rows(&mut *tx, tenant, destination.id).await?;
     let item_ids: Vec<Uuid> = shortage_rows.iter().map(|row| row.item_id).collect();
     repo::lock_stock_rows(&mut tx, tenant, &[destination.id, source.id], &item_ids).await?;
-    let lines = preview_lines(&mut tx, tenant, destination.id, source.id).await?;
+    let mut lines = preview_lines(&mut tx, tenant, destination.id, source.id).await?;
+    // Only the items locked above: one that ran short since then waits for
+    // the next restock.
+    lines.retain(|line| item_ids.contains(&line.item.id.0));
     if lines.iter().all(|line| line.to_move <= Decimal::ZERO) {
         tx.commit().await?;
         return Ok(PostedRestock {
