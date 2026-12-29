@@ -156,6 +156,7 @@ async fn upsert_by_ref(
     Path((source, kind, external_id)): Path<(String, String, String)>,
     Json(body): Json<UpsertLocationByRefRequest>,
 ) -> Result<ApiResponse<LocationResponse>, AppError> {
+    principal.require(Permission::Manage)?;
     let external = ExternalRef::new(&source, &kind, &external_id)?;
     let (location, created) =
         service::upsert_by_ref(&state.pool, &principal, external, body).await?;
