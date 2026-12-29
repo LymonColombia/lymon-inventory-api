@@ -64,7 +64,10 @@ impl Config {
             port,
             jwt_secret: required("LYHOST_JWT_SECRET")?,
             cors_origins,
-            service_key: get("SERVICE_KEY").filter(|key| !key.trim().is_empty()),
+            // Trimmed like the header it is compared with.
+            service_key: get("SERVICE_KEY")
+                .map(|key| key.trim().to_string())
+                .filter(|key| !key.is_empty()),
         })
     }
 }
