@@ -192,9 +192,15 @@ pub(crate) async fn record_target_audit(
         },
         Some(before) => {
             let before_snapshot = snapshot_level(before, item_name, location_name);
-            let Some((was, now)) = audit::changes(&before_snapshot, &after_snapshot) else {
+            let Some((mut was, mut now)) = audit::changes(&before_snapshot, &after_snapshot) else {
                 return Ok(());
             };
+            // The row's id is the location's: keep which item changed.
+            for side in [&mut was, &mut now] {
+                if let serde_json::Value::Object(fields) = side {
+                    fields.insert("item".into(), after_snapshot["item"].clone());
+                }
+            }
             AuditEntry {
                 action: "STOCK_LEVEL_TARGETS_SET",
                 entity: AuditEntity::StockLevel,

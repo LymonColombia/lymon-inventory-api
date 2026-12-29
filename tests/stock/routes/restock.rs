@@ -6,7 +6,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::common::http::{
-    Caller, Reply, app, call_with_headers, owner, seed_category, seed_item, seed_location, send,
+    Caller, Reply, SERVICE_KEY, app, app_with_service_key, call_with_headers, owner, seed_category,
+    seed_item, seed_location, send, service_call,
 };
 
 fn request(
@@ -623,4 +624,42 @@ async fn restock_without_a_source_is_a_rule_violation(pool: PgPool) {
     .await;
     assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.body);
     assert_eq!(reply.body["code"], "DOMAIN_RULE_VIOLATION");
+}
+
+#[sqlx::test]
+async fn a_service_key_cannot_restock(pool: PgPool) {
+    let owner = owner();
+    let tenant = owner.tenant;
+    let category = seed_category(&pool, tenant).await;
+    let (parent, child) = parent_and_child(&pool, tenant).await;
+    let item = seed_item(
+        &pool,
+        tenant,
+        category,
+        "AGUA-600",
+        "CONSUMABLE",
+        false,
+        None,
+    )
+    .await;
+    set_level(&pool, tenant, item, child, 1, Some(5)).await;
+    set_level(&pool, tenant, item, parent, 2, None).await;
+
+    let reply = send(
+        app_with_service_key(pool.clone()),
+        service_call(
+            "POST",
+            &format!("/v1/locations/{child}/restock"),
+            SERVICE_KEY,
+            tenant,
+            Some(json!({})),
+        ),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.body);
+    let moved: i64 = sqlx::query_scalar("SELECT count(*) FROM stock_operations")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(moved, 0);
 }
