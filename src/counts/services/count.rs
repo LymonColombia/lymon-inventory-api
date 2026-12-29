@@ -249,14 +249,17 @@ pub async fn record_lines(
             Some(_) => repo::update_line(&mut tx, tenant, count.id, line).await?,
         }
     }
-    record_changes(
-        &mut tx,
-        principal,
-        "STOCK_COUNT_LINES_RECORDED",
-        &before,
-        &count,
-    )
-    .await?;
+    // `1.0` and `1.00` are equal but snapshot differently: decide by the lines.
+    if !changed.is_empty() {
+        record_changes(
+            &mut tx,
+            principal,
+            "STOCK_COUNT_LINES_RECORDED",
+            &before,
+            &count,
+        )
+        .await?;
+    }
     tx.commit().await?;
     Ok(CountResponse::from(count))
 }

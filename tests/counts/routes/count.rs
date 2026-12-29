@@ -242,7 +242,9 @@ async fn list_filters_by_location_and_status_and_pages(pool: PgPool) {
 
     let first_id = open_count(&pool, &owner, first).await;
     open_count(&pool, &owner, second).await;
-    open_count(&pool, &owner, third).await;
+    let third_id = open_count(&pool, &owner, third).await;
+    let cancelled = cancel_count(&pool, &owner, third_id).await;
+    assert_eq!(cancelled.status, StatusCode::OK, "{}", cancelled.body);
 
     let at_first = get(&pool, &format!("/v1/counts?locationId={first}"), &owner).await;
     assert_eq!(at_first.status, StatusCode::OK, "{}", at_first.body);
@@ -256,14 +258,26 @@ async fn list_filters_by_location_and_status_and_pages(pool: PgPool) {
     assert_eq!(all.status, StatusCode::OK, "{}", all.body);
     assert_eq!(all.body["data"]["items"].as_array().unwrap().len(), 3);
 
-    let page = get(&pool, "/v1/counts?limit=1&page=2", &owner).await;
-    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    assert_eq!(page.body["data"]["items"].as_array().unwrap().len(), 1);
-    assert_eq!(page.body["data"]["pagination"]["total"], 3);
+    let page_one = get(&pool, "/v1/counts?limit=1&page=1", &owner).await;
+    let page_two = get(&pool, "/v1/counts?limit=1&page=2", &owner).await;
+    assert_eq!(page_two.status, StatusCode::OK, "{}", page_two.body);
+    assert_eq!(page_two.body["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page_two.body["data"]["pagination"]["total"], 3);
+    assert_ne!(
+        page_one.body["data"]["items"][0]["id"],
+        page_two.body["data"]["items"][0]["id"]
+    );
 
     let open = get(&pool, "/v1/counts?status=OPEN", &owner).await;
     assert_eq!(open.status, StatusCode::OK, "{}", open.body);
-    assert_eq!(open.body["data"]["items"].as_array().unwrap().len(), 3);
+    let open_ids: Vec<&Value> = open.body["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|count| &count["id"])
+        .collect();
+    assert_eq!(open_ids.len(), 2);
+    assert!(!open_ids.contains(&&json!(third_id.to_string())));
 }
 
 #[sqlx::test]
@@ -382,7 +396,8 @@ async fn record_lines_unchanged_writes_nothing_and_no_new_audit(pool: PgPool) {
 
     let first = record_lines(&pool, &owner, id, item, "5.000").await;
     assert_eq!(first.status, StatusCode::OK, "{}", first.body);
-    let second = record_lines(&pool, &owner, id, item, "5.000").await;
+    // The same quantity, written another way.
+    let second = record_lines(&pool, &owner, id, item, "5").await;
     assert_eq!(second.status, StatusCode::OK, "{}", second.body);
 
     let audits: i64 = sqlx::query_scalar(
