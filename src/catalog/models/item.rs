@@ -14,6 +14,10 @@ text_enum!(ItemKind {
     Asset => "ASSET",
 });
 
+pub fn low_stock_threshold(min_stock: Decimal) -> Option<Decimal> {
+    (min_stock > Decimal::ZERO).then_some(min_stock)
+}
+
 #[derive(Debug, Clone)]
 pub struct Item {
     pub id: ItemId,

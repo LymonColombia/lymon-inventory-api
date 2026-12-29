@@ -3,6 +3,7 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 use lymon_inventory_api::{
     app::{self, AppState},
     config::Config,
+    outbox::services::dispatcher,
 };
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
@@ -32,14 +33,31 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(address).await?;
     tracing::info!(%address, "listening");
 
+    let dispatcher = match config.webhook.clone() {
+        Some(webhook) => {
+            let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+            let dispatch_pool = pool.clone();
+            let handle = tokio::spawn(async move {
+                dispatcher::run(&dispatch_pool, &webhook, shutdown_rx).await;
+            });
+            Some((shutdown_tx, handle))
+        }
+        None => None,
+    };
+
     let state = AppState {
         pool,
         config: Arc::new(config),
     };
-    axum::serve(listener, app::router(state))
+    let served = axum::serve(listener, app::router(state))
         .with_graceful_shutdown(shutdown_signal())
-        .await?;
+        .await;
     tracing::info!("shut down");
+    if let Some((shutdown_tx, handle)) = dispatcher {
+        let _ = shutdown_tx.send(true);
+        handle.await?;
+    }
+    served?;
     Ok(())
 }
 

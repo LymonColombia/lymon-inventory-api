@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-use super::item::{Item, ItemInput, ItemKind};
+use super::item::{Item, ItemInput, ItemKind, low_stock_threshold};
 use crate::shared::{
     dto::{NamedRef, double_option, patched},
     ids::{CategoryId, ItemId, SupplierId},
@@ -144,7 +144,7 @@ impl ItemResponse {
     ) -> Self {
         Self {
             total_stock,
-            low_stock: item.min_stock > Decimal::ZERO && total_stock <= item.min_stock,
+            low_stock: low_stock_threshold(item.min_stock).is_some_and(|min| total_stock <= min),
             id: item.id,
             sku: item.sku,
             barcode: item.barcode,
