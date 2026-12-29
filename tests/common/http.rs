@@ -207,17 +207,34 @@ pub fn owner() -> Caller {
 
 /// A request with the caller's token, and a JSON body when given.
 pub fn call(method: &str, uri: &str, caller: &Caller, body: Option<Value>) -> Request<Body> {
-    let builder = Request::builder()
+    call_with_headers(method, uri, caller, body, &[])
+}
+
+/// A request with the caller's token and the given extra headers, e.g. an
+/// `Idempotency-Key`.
+pub fn call_with_headers(
+    method: &str,
+    uri: &str,
+    caller: &Caller,
+    body: Option<Value>,
+    headers: &[(&str, &str)],
+) -> Request<Body> {
+    let mut builder = Request::builder()
         .method(method)
         .uri(uri)
         .header("authorization", format!("Bearer {}", caller.token));
+    if body.is_some() {
+        builder = builder.header("content-type", "application/json");
+    }
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
     match body {
         Some(body) => builder
-            .header("content-type", "application/json")
-            .body(Body::from(body.to_string())),
-        None => builder.body(Body::empty()),
+            .body(Body::from(body.to_string()))
+            .expect("request builds"),
+        None => builder.body(Body::empty()).expect("request builds"),
     }
-    .expect("request builds")
 }
 
 /// Inserts an item straight into the table, for tests that only need one to exist.
@@ -255,4 +272,92 @@ impl Caller {
         )]);
         Caller::from_claims(claims)
     }
+}
+
+// ---------------------------------------------------------------- seeds
+
+/// A category row, for items inserted straight into the table.
+pub async fn seed_category(pool: &PgPool, tenant: Uuid) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO categories (id, tenant_id, name) VALUES ($1, $2, 'Cat')")
+        .bind(id)
+        .bind(tenant)
+        .execute(pool)
+        .await
+        .unwrap();
+    id
+}
+
+/// A location row, for tests that only need a place to put stock.
+pub async fn seed_location(pool: &PgPool, tenant: Uuid, name: &str) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO locations (id, tenant_id, kind, name) VALUES ($1, $2, 'SITE', $3)")
+        .bind(id)
+        .bind(tenant)
+        .bind(name)
+        .execute(pool)
+        .await
+        .unwrap();
+    id
+}
+
+/// A location with the given LyHost property id, so a scoped caller can be
+/// given a scope that reaches it.
+pub async fn seed_scoped_location(pool: &PgPool, tenant: Uuid, external_id: &str) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO locations (id, tenant_id, kind, name, external_source, external_type, external_id)
+         VALUES ($1, $2, 'SITE', $3, 'lyhost', 'property', $4)",
+    )
+    .bind(id)
+    .bind(tenant)
+    .bind("Place")
+    .bind(external_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// An item row, for operations that need a specific kind or sale price.
+pub async fn seed_item(
+    pool: &PgPool,
+    tenant: Uuid,
+    category: Uuid,
+    sku: &str,
+    kind: &str,
+    is_sellable: bool,
+    sale_price: Option<&str>,
+) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO items (id, tenant_id, sku, name, category_id, supplier_id, kind, is_sellable, sale_price, unit)
+         VALUES ($1, $2, $3, $3, $4, NULL, $5, $6, CAST($7 AS numeric), 'unit')",
+    )
+    .bind(id)
+    .bind(tenant)
+    .bind(sku)
+    .bind(category)
+    .bind(kind)
+    .bind(is_sellable)
+    .bind(sale_price)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// A stock level row.
+pub async fn seed_level(pool: &PgPool, tenant: Uuid, item: Uuid, location: Uuid, quantity: i64) {
+    sqlx::query(
+        "INSERT INTO stock_levels (tenant_id, item_id, location_id, quantity)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(tenant)
+    .bind(item)
+    .bind(location)
+    .bind(quantity)
+    .execute(pool)
+    .await
+    .unwrap();
 }

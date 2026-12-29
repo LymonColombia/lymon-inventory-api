@@ -210,6 +210,28 @@ pub async fn soft_delete(
     Ok(())
 }
 
+/// The item, unlocked. An operation reads it to apply the line rules.
+pub async fn find(
+    db: impl PgExecutor<'_>,
+    tenant: TenantId,
+    id: ItemId,
+) -> Result<Option<Item>, sqlx::Error> {
+    sqlx::query_as!(
+        Row,
+        "SELECT id, tenant_id, sku, barcode, name, description, category_id, supplier_id, kind,
+                is_sellable, sale_price, unit, min_stock, image_key, is_active, created_at,
+                updated_at
+         FROM items
+         WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
+        tenant.0,
+        id.0,
+    )
+    .fetch_optional(db)
+    .await?
+    .map(Row::into_item)
+    .transpose()
+}
+
 /// The item, locked until the transaction ends.
 pub async fn find_for_update(
     db: impl PgExecutor<'_>,

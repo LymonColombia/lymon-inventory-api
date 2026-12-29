@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\"\n            FROM stock_movements m\n            JOIN stock_operations o\n              ON o.id = m.operation_id AND o.tenant_id = m.tenant_id\n            WHERE m.tenant_id = $1\n              AND ($2::uuid IS NULL OR m.item_id = $2)\n              AND ($3::uuid IS NULL OR m.from_location_id = $3 OR m.to_location_id = $3)\n              AND ($4::text IS NULL OR m.type = $4)\n              AND ($5::timestamptz IS NULL OR m.created_at >= $5)\n              AND ($6::timestamptz IS NULL OR m.created_at <= $6)\n              AND ($7::uuid[] IS NULL\n                   OR m.from_location_id = ANY($7)\n                   OR m.to_location_id = ANY($7))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "0d4f374504c470a2bdd90373f1b7f1e80795d0b131a68f4d32278c058a1eefcd"
+}

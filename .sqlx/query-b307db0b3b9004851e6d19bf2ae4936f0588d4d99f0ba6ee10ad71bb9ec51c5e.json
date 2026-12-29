@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO stock_movements\n             (id, operation_id, tenant_id, item_id, type, quantity, from_location_id,\n              to_location_id, unit_cost, unit_price, reason, created_at)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Numeric",
+        "Uuid",
+        "Uuid",
+        "Numeric",
+        "Numeric",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b307db0b3b9004851e6d19bf2ae4936f0588d4d99f0ba6ee10ad71bb9ec51c5e"
+}
