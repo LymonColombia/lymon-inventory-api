@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE stock_counts\n         SET status = $2, operation_id = $3, posted_at = $4\n         WHERE tenant_id = $1 AND id = $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fbd699bb7059953574e90be1739e8aea7f7c9967c749f0c6edb6d14ad450a4d3"
+}

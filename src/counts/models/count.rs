@@ -141,7 +141,7 @@ impl StockCount {
         Ok(())
     }
 
-    fn ensure_open(&self) -> Result<(), DomainError> {
+    pub(crate) fn ensure_open(&self) -> Result<(), DomainError> {
         if self.status != CountStatus::Open {
             return Err(DomainError::rule(format!(
                 "The count is {}",
