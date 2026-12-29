@@ -164,6 +164,8 @@ async fn create(
 
 ## 5. Order of work
 
+**Step 4 is done** (locations, scope, service key). `Scope` resolves to a `Reach` (the granted LyHost properties and units, matched by `external_source = 'lyhost'` and `external_id`, plus their subtrees) in `locations::repos::location::reach`; a location outside it answers 404 `LOCATION_NOT_FOUND`. Placing a location at the top level needs tenant-wide access (403 otherwise). Deletes are refused while the location has children (`LOCATION_HAS_CHILDREN`), stock (`LOCATION_HAS_STOCK`) or locations restocking from it (`LOCATION_IS_RESTOCK_SOURCE`). The service key (`SERVICE_KEY`, off when unset) gives the LyHost backend every permission tenant-wide. `GET /v1/items/{id}/stock` landed here; `GET /v1/locations/{id}/stock` moves to step 6 with the targets.
+
 **Step 3 is done** (items, and `GET /v1/suppliers/{id}/items`). `GET /v1/items/{id}/stock` moved to step 4, since it is filtered by location scope. Item responses carry `totalStock` and `lowStock`; `lowStock` needs a threshold (`minStock` above 0), so a new item with the default 0 is never flagged. `imageUrl` waits for image storage; responses carry `imageKey` meanwhile.
 
 **Step 2 is done** (categories and suppliers). `GET /v1/suppliers/{id}/items` moved to step 3, since it returns items. Field validation now answers `VALIDATION_ERROR`, and business rules `DOMAIN_RULE_VIOLATION` (`DomainError::Invalid` vs `Rule`).

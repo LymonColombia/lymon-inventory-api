@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM locations\n         WHERE tenant_id = $1 AND deleted_at IS NULL\n           AND ($2::uuid[] IS NULL OR id = ANY($2))\n           AND ($3::uuid IS NULL OR parent_id = $3)\n           AND ($4::text IS NULL OR kind = $4)\n           AND ($5::text IS NULL\n                OR strpos(lower(name), lower($5)) > 0\n                OR strpos(lower(coalesce(code, '')), lower($5)) > 0)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4ba081bcaaa535d4054f21b48739e308282549c19674164166ee1bec5ba932e8"
+}

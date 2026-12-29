@@ -47,6 +47,43 @@ pub fn app(pool: PgPool) -> Router {
     app::router(state(pool))
 }
 
+/// The service key test apps accept, from [`app_with_service_key`].
+pub const SERVICE_KEY: &str = "test-service-key";
+
+/// The app with service calls turned on, accepting [`SERVICE_KEY`].
+pub fn app_with_service_key(pool: PgPool) -> Router {
+    let mut config = config();
+    config.service_key = Some(SERVICE_KEY.into());
+    app::router(AppState {
+        pool,
+        config: Arc::new(config),
+    })
+}
+
+/// A request from the LyHost backend for `tenant`, with a JSON body when given.
+pub fn service_call(
+    method: &str,
+    uri: &str,
+    key: &str,
+    tenant: Uuid,
+    body: Option<Value>,
+) -> Request<Body> {
+    let builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("x-service-key", key)
+        .header("x-tenant-id", tenant.to_string())
+        .header("x-actor-id", Uuid::now_v7().to_string())
+        .header("x-actor-email", "Backend@LyHost.co");
+    match body {
+        Some(body) => builder
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())),
+        None => builder.body(Body::empty()),
+    }
+    .expect("request builds")
+}
+
 /// A pool that never connects: for tests that don't touch the database, and
 /// to see how the API behaves when Postgres is down.
 pub fn offline_pool() -> PgPool {
@@ -204,4 +241,18 @@ pub async fn insert_item(
     .await
     .expect("item inserts");
     id
+}
+
+impl Caller {
+    /// Another user of the same tenant, with these permissions on these LyHost
+    /// properties (`PROPERTY` scope).
+    pub fn scoped_colleague(&self, permissions: &[&str], properties: &[&str]) -> Caller {
+        let mut claims = staff_claims();
+        claims["tenantId"] = json!(self.tenant);
+        claims["roleAssignments"] = json!([assignment(
+            permissions,
+            json!({"type": "PROPERTY", "resourceIds": properties})
+        )]);
+        Caller::from_claims(claims)
+    }
 }

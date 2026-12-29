@@ -95,3 +95,14 @@ fn accepts_origins_as_browsers_send_them() {
         assert_eq!(load(&vars).unwrap().cors_origins, [origin], "{origin}");
     }
 }
+
+#[test]
+fn trims_the_service_key_like_its_header() {
+    let mut vars = REQUIRED.to_vec();
+    vars.push(("SERVICE_KEY", " dev-key \n"));
+    assert_eq!(load(&vars).unwrap().service_key.as_deref(), Some("dev-key"));
+
+    let mut vars = REQUIRED.to_vec();
+    vars.push(("SERVICE_KEY", "   "));
+    assert_eq!(load(&vars).unwrap().service_key, None);
+}

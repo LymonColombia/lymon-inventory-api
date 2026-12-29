@@ -10,6 +10,9 @@ pub struct Config {
     pub jwt_secret: String,
     /// Origins allowed by CORS. Empty allows none.
     pub cors_origins: Vec<String>,
+    /// Shared key the LyHost backend sends as `X-Service-Key`. Unset turns
+    /// service calls off.
+    pub service_key: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -61,6 +64,10 @@ impl Config {
             port,
             jwt_secret: required("LYHOST_JWT_SECRET")?,
             cors_origins,
+            // Trimmed like the header it is compared with.
+            service_key: get("SERVICE_KEY")
+                .map(|key| key.trim().to_string())
+                .filter(|key| !key.is_empty()),
         })
     }
 }

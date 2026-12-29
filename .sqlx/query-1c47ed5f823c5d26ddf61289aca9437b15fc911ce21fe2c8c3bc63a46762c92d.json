@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE up AS (\n               SELECT parent_id, 1 AS depth FROM locations WHERE tenant_id = $1 AND id = $2\n               UNION ALL\n               SELECT l.parent_id, up.depth + 1 FROM locations l\n               JOIN up ON l.id = up.parent_id\n               WHERE l.tenant_id = $1 AND up.depth < 100\n           )\n           SELECT parent_id AS \"id!\" FROM up WHERE parent_id IS NOT NULL ORDER BY depth",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1c47ed5f823c5d26ddf61289aca9437b15fc911ce21fe2c8c3bc63a46762c92d"
+}
